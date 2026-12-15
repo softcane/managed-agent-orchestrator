@@ -1,0 +1,25 @@
+# Example dedicated namespace. Keep it consistent with --namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: research
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: managed-agent-orchestrator
+  namespace: research
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: managed-agent-orchestrator
+  namespace: research
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: managed-agent-orchestrator
+subjects:
+  - kind: ServiceAccount
+    name: managed-agent-orchestrator
+    namespace: research

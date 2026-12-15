@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mao-http
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: managed-agent-orchestrator
+    orchestration.softcane.io/build: build
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

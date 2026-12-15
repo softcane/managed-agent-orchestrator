@@ -1,0 +1,34 @@
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: analyst, namespace: research}
+spec: {provider: Anthropic, source: {id: agent-analyst}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: analyst-environment, namespace: research}
+spec: {provider: Anthropic, source: {id: environment-analyst}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: analyst, namespace: research}
+spec:
+  agentRef: {name: analyst}
+  environmentRef: {name: analyst-environment}
+  account: research
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: analyst-sandbox}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: analyst-key, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: sales-calculation, namespace: research}
+spec:
+  timeout: 2h
+  reviewRequired: true
+  coordinator:
+    profileRef: {name: analyst}
+    instructions: Calculate the requested sales figures.
+    outputKinds: {calculation: JSON}

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+case "$1" in
+  exec-server) ;;
+  beta:worker)
+    test "$2" = run
+    test -n "$ANTHROPIC_WORK_ID"
+    test -n "$ANTHROPIC_SESSION_ID"
+    test -n "$ANTHROPIC_WORK_SECRET"
+    ;;
+  *) exit 1 ;;
+esac
+# The fixture orchestrates edits through the workspace. Connector startup is
+# evidence of preparation and does not alter the Git checkout.
+test -d /workspace/repos/calculator/.git || test -d /workspace/repos/project/.git
+touch "/tmp/native-started-$MAO_POD_UID"
+while [ ! -f /tmp/fail-connector ]; do sleep 1; done
+exit 1

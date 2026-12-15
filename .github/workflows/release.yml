@@ -1,0 +1,171 @@
+name: Publish release candidate
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate tag and reject a published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 hack/release-version.py "$GITHUB_REF_NAME"
+          if published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.draft' 2> "$RUNNER_TEMP/release-error")"; then
+            test "$published" = true
+          else
+            grep -q '(HTTP 404)' "$RUNNER_TEMP/release-error"
+          fi
+  verify:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      skip_image_build: true
+    permissions:
+      contents: read
+  images:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGETARCH: ${{ matrix.arch }}
+      OPENAI_WORKER_IMAGE: mao-openai-workspace:release
+      ANTHROPIC_WORKER_IMAGE: mao-anthropic-workspace:release
+      SERVICE_IMAGE: mao-orchestrator:release
+      PUBLISH_PROVIDER_WORKERS: ${{ vars.PUBLISH_PROVIDER_WORKERS }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare disk space on the disposable runner
+        run: hack/prepare-ci-runner.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build and verify matching images
+        run: |
+          hack/build-images.sh
+          hack/test-images.sh
+          docker build --platform "linux/$TARGETARCH" --build-arg "BUILD_VERSION=$GITHUB_SHA" -t "$SERVICE_IMAGE" .
+          test "$(docker run --rm --network none "$SERVICE_IMAGE" --version)" = "$GITHUB_SHA"
+          hack/test-image-licenses.sh "$SERVICE_IMAGE" service
+      - name: Publish architecture images and retain immutable receipts
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          namespace="ghcr.io/${GITHUB_REPOSITORY,,}"
+          declare -A images=([orchestrator]="$SERVICE_IMAGE")
+          if [[ "$PUBLISH_PROVIDER_WORKERS" == true ]]; then
+            images[openai-workspace]="$OPENAI_WORKER_IMAGE"
+            images[anthropic-workspace]="$ANTHROPIC_WORKER_IMAGE"
+          fi
+          receipts='{}'
+          for image in "${!images[@]}"; do
+            remote="$namespace/$image"
+            ref="$remote:sha-${GITHUB_SHA:0:12}-$TARGETARCH-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker tag "${images[$image]}" "$ref"
+            output="$(docker push "$ref")"
+            digest="$(awk '/digest: sha256:/{ print $3 }' <<< "$output")"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            receipts="$(jq -c --arg image "$image" --arg source "$remote@$digest" '. + {($image): $source}' <<< "$receipts")"
+          done
+          mkdir -p receipts
+          printf '%s\n' "$receipts" > "receipts/$TARGETARCH.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-receipts-${{ matrix.arch }}
+          path: receipts/*.json
+          retention-days: 7
+  publish:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare disk space on the disposable runner
+        run: hack/prepare-ci-runner.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: image-receipts-*
+          path: ${{ runner.temp }}/image-receipts
+          merge-multiple: true
+      - name: Install pinned packaging tools
+        run: |
+          hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools"
+          echo "$RUNNER_TEMP/mao-tools" >> "$GITHUB_PATH"
+      - name: Publish indexes, OCI chart and draft release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '%s\n' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          namespace="ghcr.io/${GITHUB_REPOSITORY,,}"
+          test "$(jq -c 'keys' "$RUNNER_TEMP/image-receipts/amd64.json")" = "$(jq -c 'keys' "$RUNNER_TEMP/image-receipts/arm64.json")"
+          mkdir -p dist
+          images='{}'
+          while IFS= read -r image; do
+            amd64="$(jq -er --arg image "$image" '.[$image]' "$RUNNER_TEMP/image-receipts/amd64.json")"
+            arm64="$(jq -er --arg image "$image" '.[$image]' "$RUNNER_TEMP/image-receipts/arm64.json")"
+            tag="$namespace/$image:$GITHUB_REF_NAME"
+            docker buildx imagetools create --tag "$tag" "$amd64" "$arm64"
+            docker buildx imagetools inspect --raw "$tag" | jq -e '
+              [.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]' >/dev/null
+            digest="$(docker buildx imagetools inspect "$tag" | awk '/^Digest:/{ print $2 }')"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            images="$(jq -c --arg image "$image" --arg ref "$namespace/$image@$digest" '. + {($image): $ref}' <<< "$images")"
+          done < <(jq -r 'keys[]' "$RUNNER_TEMP/image-receipts/amd64.json")
+          hack/package-release.sh "$GITHUB_REF_NAME" dist/package
+          mv dist/package/* dist/
+          rmdir dist/package
+          grep -qx 'working_tree_dirty=false' dist/SOURCE.txt
+          printf '%s\n' "$images" > dist/images.json
+          python3 hack/check-release.py dist
+          helm push "dist/managed-agent-orchestrator-${GITHUB_REF_NAME#v}.tgz" "oci://$namespace/charts" 2>&1 | tee dist/chart-receipt.txt
+          {
+            printf '# Experimental release %s\n\nSource: %s\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA"
+            printf 'Install using the bundled Helm guide. This is not a production-readiness claim.\n\n'
+            jq -r 'to_entries[] | "- " + .key + ": `" + .value + "`"' dist/images.json
+            printf '\nProvider worker images are included only when their redistribution review has been explicitly enabled.\n'
+          } > dist/RELEASE-NOTES.md
+          (cd dist && sha256sum ./*.tgz ./*-install.tar.gz SOURCE.txt images.json chart-receipt.txt RELEASE-NOTES.md > SHA256SUMS)
+          python3 hack/check-release.py dist
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/is-draft" 2>/dev/null; then
+            test "$(cat "$RUNNER_TEMP/is-draft")" = true
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file dist/RELEASE-NOTES.md
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease --title "$GITHUB_REF_NAME" --notes-file dist/RELEASE-NOTES.md
+          fi

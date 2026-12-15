@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mao-build
+  labels:
+    app.kubernetes.io/name: managed-agent-orchestrator
+    orchestration.softcane.io/build: build
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: managed-agent-orchestrator
+      orchestration.softcane.io/build: build
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: managed-agent-orchestrator
+        orchestration.softcane.io/build: build
+    spec:
+      serviceAccountName: managed-agent-orchestrator
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: orchestrator
+          image: orchestrator:unconfigured
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen=0.0.0.0:8080
+            - --allow-non-loopback
+            - --enable-provider-execution
+            - --namespace=$(MAO_NAMESPACE)
+            - --temporal-address=$(MAO_TEMPORAL_ADDRESS)
+            - --temporal-namespace=$(MAO_TEMPORAL_NAMESPACE)
+            - --temporal-build=$(MAO_BUILD)
+            - --providers-config=/etc/mao/providers.json
+            - --artifact-root=/var/lib/mao/artifacts
+          env:
+            - name: MAO_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: MAO_BUILD
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['orchestration.softcane.io/build']
+            - name: MAO_TEMPORAL_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: mao-config
+                  key: temporal-address
+            - name: MAO_TEMPORAL_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: mao-config
+                  key: temporal-namespace
+          envFrom:
+            - secretRef:
+                name: mao-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 45
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 3
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mao
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/mao
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: mao-config
+            items:
+              - key: providers.json
+                path: providers.json
+        - name: data
+          persistentVolumeClaim:
+            claimName: mao-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi

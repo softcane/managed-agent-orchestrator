@@ -1,0 +1,86 @@
+# Render with render.sh. Set the namespace when applying these resources.
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: first-task}
+spec:
+  provider: OpenAI
+  source: {id: REPLACE_AGENT_ID}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: first-task}
+spec:
+  provider: OpenAI
+  source: {selfHosted: true}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: first-task}
+spec:
+  agentRef: {name: first-task}
+  environmentRef: {name: first-task}
+  account: openai-first
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: first-task}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: openai-executor, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: first-task}
+spec:
+  timeout: 10m
+  reviewRequired: false
+  coordinator:
+    profileRef: {name: first-task}
+    instructions: >-
+      Work alone. Save a plan with workflow_plan. Check the repository before
+      writing, commit only FIRST_TASK.md and push the assigned branch. Finish
+      with workflow_result, complete_task true, output answer, and the full
+      remote ref and commit for project. Never push to main.
+    outputKinds: {answer: Text}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: first-task}
+spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            podSelector: {matchLabels: {k8s-app: kube-dns}}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - to:
+          - ipBlock: {cidr: 192.0.2.1/32} # Documentation address, replaced by render.sh.
+        ports: [{protocol: TCP, port: 443}]
+  podTemplate:
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      volumes:
+        - name: workspace
+          emptyDir: {}
+      containers:
+        - name: worker
+          image: REPLACE_WORKER_IMAGE
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MAO_POD_UID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

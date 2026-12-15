@@ -1,0 +1,89 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: environments.orchestration.softcane.io
+spec:
+  group: orchestration.softcane.io
+  names:
+    kind: Environment
+    listKind: EnvironmentList
+    plural: environments
+    singular: environment
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Environment selects reusable or per-session provider compute.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: CatalogSpec selects a provider and an existing resource.
+            properties:
+              provider:
+                description: Provider identifies the native API that owns the selected
+                  resource.
+                enum:
+                - Anthropic
+                - OpenAI
+                type: string
+              source:
+                description: Source selects exactly one existing ID or a self-hosted
+                  environment.
+                properties:
+                  id:
+                    description: ID is the identifier of an existing resource in the
+                      native provider.
+                    maxLength: 256
+                    minLength: 1
+                    pattern: ^\S+$
+                    type: string
+                  resourceRef:
+                    description: Reject removed input before Kubernetes can silently
+                      prune it.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  selfHosted:
+                    description: SelfHosted requests a new per-session OpenAI environment
+                      instead of an existing one.
+                    type: boolean
+                type: object
+                x-kubernetes-validations:
+                - message: resourceRef was removed; supply the native provider id
+                  rule: '!has(self.resourceRef)'
+                - message: exactly one of id or selfHosted must be selected
+                  rule: '(has(self.id) ? 1 : 0) + (has(self.selfHosted) && self.selfHosted
+                    ? 1 : 0) == 1'
+                - message: selfHosted must be true when present
+                  rule: '!has(self.selfHosted) || self.selfHosted'
+            required:
+            - provider
+            - source
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: only OpenAI supports per-session self-hosted environments
+          rule: '!has(self.spec.source.selfHosted) || self.spec.provider == ''OpenAI'''
+    served: true
+    storage: true

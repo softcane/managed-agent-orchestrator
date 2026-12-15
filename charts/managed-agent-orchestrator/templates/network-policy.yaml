@@ -1,0 +1,22 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mao-http
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: managed-agent-orchestrator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.clientNamespaceSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

@@ -1,0 +1,135 @@
+{{- range $build, $worker := .Values.workers }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mao-{{ $build }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "mao.labels" $ | nindent 4 }}
+    orchestration.softcane.io/build: {{ $build | quote }}
+spec:
+  replicas: {{ if hasKey $worker "replicas" }}{{ $worker.replicas }}{{ else }}1{{ end }}
+  revisionHistoryLimit: 2
+  progressDeadlineSeconds: 300
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: managed-agent-orchestrator
+      orchestration.softcane.io/build: {{ $build | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: managed-agent-orchestrator
+        orchestration.softcane.io/build: {{ $build | quote }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: managed-agent-orchestrator
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: orchestrator
+          image: {{ $worker.image | quote }}
+          imagePullPolicy: {{ default "IfNotPresent" $worker.imagePullPolicy }}
+          args:
+            - --listen=0.0.0.0:8080
+            - --allow-non-loopback
+            - --enable-provider-execution
+            - --namespace=$(MAO_NAMESPACE)
+            - --temporal-address=$(MAO_TEMPORAL_ADDRESS)
+            - --temporal-namespace=$(MAO_TEMPORAL_NAMESPACE)
+            - --temporal-build=$(MAO_BUILD)
+            - --providers-config=/etc/mao/providers.json
+            - --artifact-root=/var/lib/mao/artifacts
+          env:
+            - name: MAO_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: MAO_BUILD
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['orchestration.softcane.io/build']
+            - name: MAO_TEMPORAL_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: mao-config
+                  key: temporal-address
+            - name: MAO_TEMPORAL_NAMESPACE
+              valueFrom:
+                configMapKeyRef:
+                  name: mao-config
+                  key: temporal-namespace
+            {{- with $worker.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: mao-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 45
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 3
+            timeoutSeconds: 2
+          resources:
+            {{- toYaml (default (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) $worker.resources) | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mao
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/mao
+            - name: tmp
+              mountPath: /tmp
+            {{- with $worker.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- with $worker.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: mao-config
+            items:
+              - key: providers.json
+                path: providers.json
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default "mao-data" $.Values.storage.existingClaim | quote }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- with $worker.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}

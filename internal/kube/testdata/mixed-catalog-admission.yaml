@@ -1,0 +1,58 @@
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: lead}
+spec: {provider: OpenAI, source: {id: REPLACE_OPENAI_AGENT_ID}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: lead}
+spec: {provider: OpenAI, source: {id: REPLACE_OPENAI_HOSTED_TEMPLATE_ID}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: lead}
+spec:
+  agentRef: {name: lead}
+  environmentRef: {name: lead}
+  account: research
+  mode: Hosted
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: analyst}
+spec: {provider: Anthropic, source: {id: REPLACE_ANTHROPIC_AGENT_ID}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: analyst}
+spec: {provider: Anthropic, source: {id: REPLACE_ANTHROPIC_ENVIRONMENT_ID}}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: analyst}
+spec:
+  agentRef: {name: analyst}
+  environmentRef: {name: analyst}
+  account: research
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: analyst-sandbox}
+    containerName: worker
+    credentialRef: {name: analyst-key, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: regional-sales-brief}
+spec:
+  timeout: 2h
+  reviewRequired: false
+  coordinator:
+    profileRef: {name: lead}
+    instructions: Prepare the regional sales brief.
+    outputKinds: {brief: Text}
+  roles:
+    - name: analyst
+      profileRef: {name: analyst}
+      instructions: Calculate regional sales.
+      outputKinds: {calculation: JSON}
+  requiredWork: [{key: north, role: analyst}]

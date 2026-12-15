@@ -1,0 +1,57 @@
+# Install and bind this Role separately in each trusted task namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: managed-agent-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get"]
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxtemplates"]
+    verbs: ["get"]
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: ["orchestration.softcane.io"]
+    resources: ["agents", "environments", "profiles", "workflowtemplates"]
+    verbs: ["get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "delete"]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: managed-agent-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: managed-agent-orchestrator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: managed-agent-orchestrator
+subjects:
+  - kind: ServiceAccount
+    name: managed-agent-orchestrator
+    namespace: {{ .Release.Namespace }}

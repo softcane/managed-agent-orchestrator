@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+case "${MAO_POD_UID:-}" in
+  ""|*[!a-zA-Z0-9-]*) echo "Sandbox identity is unavailable" >&2; exit 1 ;;
+esac
+connector="${0##*/}"
+gate="/tmp/mao-ready-$MAO_POD_UID"
+trap 'exit 143' TERM
+trap 'exit 130' INT
+attempt=0
+while [ "$attempt" -lt 300 ]; do
+  if [ -f "$gate" ] && [ "$(cat "$gate")" = "$MAO_POD_UID" ]; then
+    if [ "$connector" = ant ] && [ -f "/tmp/mao-heartbeat-$MAO_POD_UID" ]; then
+      ANTHROPIC_WORK_LAST_HEARTBEAT="$(cat "/tmp/mao-heartbeat-$MAO_POD_UID")"
+      export ANTHROPIC_WORK_LAST_HEARTBEAT
+    fi
+    exec "/usr/local/bin/$connector.real" "$@"
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+echo "Workspace restoration was not released" >&2
+exit 1

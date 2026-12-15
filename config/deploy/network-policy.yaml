@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mao-http
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: managed-agent-orchestrator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              orchestration.softcane.io/http-clients: "true"
+      ports:
+        - protocol: TCP
+          port: 8080

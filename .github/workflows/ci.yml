@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      skip_image_build:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Go and Temporal checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare disk space on the disposable runner
+        run: hack/prepare-ci-runner.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Format, vet, race tests and lint
+        run: |
+          make install-lint
+          bin/golangci-lint fmt --diff ./...
+          make vet test lint GOLANGCI_LINT="$PWD/bin/golangci-lint"
+      - name: Check reachable vulnerabilities
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Install pinned verification tools
+        run: |
+          hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools"
+          echo "$RUNNER_TEMP/mao-tools" >> "$GITHUB_PATH"
+      - name: Check generated API files and workflow syntax
+        run: |
+          make generate
+          git diff --exit-code
+          actionlint
+      - name: Run the disposable Temporal journey
+        run: make test-integration
+      - name: Run deployed lifecycle and PVC failure tests
+        env:
+          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
+        run: make test-operational
+      - name: Validate chart and release packaging
+        run: |
+          make test-chart
+          hack/package-release.sh "0.0.0-ci.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/release-files"
+          python3 hack/check-release.py "$RUNNER_TEMP/release-files"
+      - name: Install and upgrade the packaged chart in Kind
+        env:
+          MAO_CHART_EVIDENCE: ${{ runner.temp }}/mao-chart-evidence
+        run: make test-chart-install
+      - name: Retain simulated chart evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: chart-install-evidence
+          path: ${{ runner.temp }}/mao-chart-evidence
+          retention-days: 7
+      - name: Retain simulated operational evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: operational-pvc-evidence
+          path: ${{ runner.temp }}/mao-operational-evidence
+          retention-days: 7
+
+  build:
+    name: Build and verify linux/${{ matrix.arch }}
+    needs: checks
+    runs-on: ${{ matrix.runner }}
+    if: ${{ !inputs.skip_image_build }}
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGETARCH: ${{ matrix.arch }}
+      OPENAI_WORKER_IMAGE: mao-openai-workspace:ci
+      ANTHROPIC_WORKER_IMAGE: mao-anthropic-workspace:ci
+      SERVICE_IMAGE: mao-orchestrator:ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare disk space on the disposable runner
+        run: hack/prepare-ci-runner.sh
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Build and verify workspace images
+        run: |
+          hack/build-images.sh
+          hack/test-images.sh
+      - name: Build and verify the service image
+        run: |
+          docker build --platform "linux/$TARGETARCH" --build-arg "BUILD_VERSION=$GITHUB_SHA" -t "$SERVICE_IMAGE" .
+          test "$(docker run --rm --network none "$SERVICE_IMAGE" --version)" = "$GITHUB_SHA"
+          hack/test-image-licenses.sh "$SERVICE_IMAGE" service

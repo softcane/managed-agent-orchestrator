@@ -1,0 +1,12 @@
+apiVersion: v2
+name: managed-agent-orchestrator
+description: Durable orchestration of managed agents with explicit Temporal worker builds.
+type: application
+version: 0.1.0-alpha.1
+appVersion: 0.1.0-alpha.1
+kubeVersion: '>=1.35.0-0'
+home: https://github.com/softcane/managed-agent-orchestrator
+sources:
+  - https://github.com/softcane/managed-agent-orchestrator
+annotations:
+  artifacthub.io/prerelease: 'true'

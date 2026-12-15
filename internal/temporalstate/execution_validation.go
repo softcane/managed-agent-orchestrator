@@ -1,0 +1,224 @@
+package temporalstate
+
+import (
+	"reflect"
+	"slices"
+
+	"github.com/softcane/managed-agent-orchestrator/internal/task"
+)
+
+func queueHeld(record task.Record) bool {
+	if record.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(record.Workflow.Binding) {
+		return false
+	}
+	if !record.ClaimAttempted && record.ClaimObservation == nil {
+		return false
+	}
+	if task.ReceivedOwnedClaim(record) {
+		return false
+	}
+	// Old writers did not record poll observations. A successful acknowledgement
+	// of this exact owned claim is retained evidence; cleanup discovery is not.
+	if record.ClaimObservation == nil && record.ClaimAcknowledged && record.SessionID != "" &&
+		record.Claim.ID != "" && record.Claim.SessionID == record.SessionID {
+		return false
+	}
+	return true
+}
+
+// preservesClaimEvidence retains original responses. Only a new definitive
+// empty receipt or a classified terminal receipt can atomically end an intent.
+func preservesClaimEvidence(previous, next task.Record) bool {
+	if previous.ClaimAcknowledged && !next.ClaimAcknowledged {
+		return false
+	}
+	if !previous.ClaimAcknowledged && next.ClaimAcknowledged && !task.ReceivedOwnedClaim(previous) &&
+		(previous.SessionID == "" || previous.Claim.ID == "" || previous.Claim.SessionID != previous.SessionID || previous.Claim.Secret == "") {
+		return false
+	}
+	if len(next.ClaimPollHistory) < len(previous.ClaimPollHistory) ||
+		!task.UsesTaskDeadline(next.Workflow.ContractVersion) && len(next.ClaimPollHistory) > task.MaxClaimPollHistory ||
+		!slices.Equal(previous.ClaimPollHistory, next.ClaimPollHistory[:len(previous.ClaimPollHistory)]) {
+		return false
+	}
+	appended := len(next.ClaimPollHistory) - len(previous.ClaimPollHistory)
+	if appended > 1 {
+		return false
+	}
+	retired := false
+	if appended == 1 {
+		observation := next.ClaimPollHistory[len(next.ClaimPollHistory)-1]
+		if !previous.ClaimAttempted || next.ClaimAttempted || next.ClaimObservation != nil || next.Claim != (task.Claim{}) {
+			return false
+		}
+		switch {
+		case observation.ConfirmsEmptyQueue():
+			if previous.ClaimObservation != nil {
+				return false
+			}
+		case observation.ConfirmsRetiredWork():
+			if previous.ClaimObservation == nil || !observation.Retires(*previous.ClaimObservation) ||
+				previous.StopRequested || next.StopRequested || previous.State == task.Closed || next.State != task.Claiming ||
+				previous.SessionID == "" || observation.SessionID == previous.SessionID ||
+				observation.EnvironmentID != previous.Workflow.Binding.EnvironmentID {
+				return false
+			}
+			retired = true
+		default:
+			return false
+		}
+	}
+	if previous.ClaimObservation != nil && !reflect.DeepEqual(previous.ClaimObservation, next.ClaimObservation) && !retired {
+		return false
+	}
+	if previous.ClaimAttempted && !next.ClaimAttempted && appended != 1 {
+		return false
+	}
+	return next.ClaimObservation == nil || next.ClaimAttempted
+}
+
+func preservesRetention(previous, next task.Record) bool {
+	if next.PauseStage == task.PauseRetained {
+		switch {
+		case previous.PauseStage != task.PauseRetained:
+			return next.ResourcesRetained && !next.PurgeRequested
+		case previous.PurgeRequested:
+			return next.PurgeRequested && (!next.ResourcesRetained || previous.ResourcesRetained)
+		default:
+			return next.ResourcesRetained && previous.ResourcesRetained
+		}
+	}
+	if !previous.Workflow.InspectionRetention {
+		return !next.ResourcesRetained && !next.PurgeRequested
+	}
+	if previous.PurgeRequested && !next.PurgeRequested {
+		return false
+	}
+	if next.PurgeRequested && !previous.PurgeRequested {
+		if previous.State == task.Closed {
+			return next.State == task.Closed && previous.ResourcesRetained && next.ResourcesRetained
+		}
+		return next.StopRequested && next.State != task.Closed && !previous.ResourcesRetained && !next.ResourcesRetained
+	}
+	if previous.ResourcesRetained && !next.ResourcesRetained {
+		return previous.PurgeRequested && next.State == task.Closed && next.Claim.Secret == ""
+	}
+	if !previous.ResourcesRetained && next.ResourcesRetained {
+		return !next.PurgeRequested && previous.State != task.Closed && next.State == task.Closed &&
+			next.StopRequested && next.Claim.Secret == previous.Claim.Secret
+	}
+	if previous.State == task.Closed {
+		return previous.ClaimAttempted == next.ClaimAttempted && previous.CreateAttempted == next.CreateAttempted &&
+			previous.ComputeAttempted == next.ComputeAttempted
+	}
+	return true
+}
+
+func preservesEvidence(previous, next task.Record) bool {
+	if !preservesPodRecovery(previous, next) {
+		return false
+	}
+	for _, identity := range [...][2]string{
+		{previous.SessionID, next.SessionID},
+		{previous.RuntimeEnvironmentID, next.RuntimeEnvironmentID},
+		{previous.RuntimeRemoteURL, next.RuntimeRemoteURL},
+		{previous.Claim.ID, next.Claim.ID},
+		{previous.Claim.SessionID, next.Claim.SessionID},
+		{previous.SandboxName, next.SandboxName},
+		{previous.SandboxUID, next.SandboxUID},
+		{previous.WorkSecretName, next.WorkSecretName},
+		{previous.WorkSecretUID, next.WorkSecretUID},
+		{previous.NetworkPolicyUID, next.NetworkPolicyUID},
+	} {
+		if identity[0] != "" && identity[0] != identity[1] {
+			return false
+		}
+	}
+	if previous.Claim.Secret != next.Claim.Secret {
+		initialClaim := previous.Claim.Secret == "" && next.State != task.Closed
+		clearingOnClose := next.Claim.Secret == "" && next.State == task.Closed && !next.ResourcesRetained
+		if !initialClaim && !clearingOnClose {
+			return false
+		}
+	}
+	return previous.Result == nil || (next.Result != nil && *previous.Result == *next.Result)
+}
+
+// Recovery history is authority, not a replaceable observation. Older writers
+// must not erase the restart budget or undo a confirmed interrupted-tool reply.
+func preservesPodRecovery(previous, next task.Record) bool {
+	if len(next.PodRestarts) < len(previous.PodRestarts) ||
+		!slices.Equal(previous.PodRestarts, next.PodRestarts[:len(previous.PodRestarts)]) {
+		return false
+	}
+	for uid, prior := range previous.PodToolRecovery {
+		current, ok := next.PodToolRecovery[uid]
+		if !ok || len(prior) != len(current) {
+			return false
+		}
+		for i, call := range prior {
+			updated := current[i]
+			if call.ID != updated.ID || call.Name != updated.Name ||
+				call.ThreadID != updated.ThreadID || call.Confirmed && !updated.Confirmed {
+				return false
+			}
+		}
+	}
+	if previous.WorkspacePod == nil {
+		return true
+	}
+	if next.WorkspacePod == nil {
+		return false
+	}
+	old, current := *previous.WorkspacePod, *next.WorkspacePod
+	if old.UID == current.UID {
+		return old == current
+	}
+	if old.WorkspaceUID == "" || old.WorkspaceUID != current.WorkspaceUID ||
+		!slices.Contains(previous.PodRestarts, old) ||
+		previous.Claim.ExpectedLastHeartbeat != next.Claim.ExpectedLastHeartbeat {
+		return false
+	}
+	if previous.Workflow.Binding.Provider == "anthropic" {
+		calls, prepared := previous.PodToolRecovery[old.UID]
+		if !prepared {
+			return false
+		}
+		for _, call := range calls {
+			if !call.Confirmed {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func preservesPauseStage(previous, next task.Record) bool {
+	if previous.PauseStage == "" && next.PauseStage == "" {
+		return next.PauseRevision == 0
+	}
+	if !next.StopRequested || next.Workflow.InspectionRetention || !task.IsSelfHosted(next.Workflow.Binding) {
+		return false
+	}
+	if previous.PauseStage == "" {
+		return next.PauseStage == task.PauseStopping && next.PauseRevision > 0 &&
+			!previous.StopRequested && next.State == task.Stopping
+	}
+	if next.PauseRevision != previous.PauseRevision {
+		return false
+	}
+	switch previous.PauseStage {
+	case task.PauseStopping:
+		return next.PauseStage == task.PauseStopping ||
+			next.PauseStage == task.PauseVerifying && next.State == task.Stopping
+	case task.PauseVerifying:
+		return next.PauseStage == task.PauseVerifying ||
+			next.PauseStage == task.PauseDeleting && next.State == task.Stopping ||
+			next.PauseStage == task.PauseRetained && next.State == task.Closed &&
+				next.Reason == task.PauseWorkspaceRetainedReason && next.Claim.Secret == previous.Claim.Secret
+	case task.PauseDeleting, task.PauseRetained:
+		return next.PauseStage == previous.PauseStage
+	default:
+		return false
+	}
+}

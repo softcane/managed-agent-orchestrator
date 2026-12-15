@@ -1,0 +1,12 @@
+{
+  "agent-sandbox": {
+    "version": "v1.0.11",
+    "url": "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.11/sandbox-with-extensions.yaml",
+    "sha256": "6c749a5b667ccc533d6ee8a593ea5a5ded37bca90fff0e9ed64c69973609e236"
+  },
+  "development-network-policy": {
+    "version": "v1.1.3",
+    "url": "https://raw.githubusercontent.com/kubernetes-sigs/kube-network-policies/v1.1.3/install.yaml",
+    "sha256": "a40594785fce33ded02582117f3b78123af53c62f3b73d514f62c5541974984a"
+  }
+}

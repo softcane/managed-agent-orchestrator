@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mao-simulator
+spec:
+  selector:
+    app: mao-simulator
+  ports:
+    - name: https
+      port: 8443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mao-simulator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mao-simulator
+  template:
+    metadata:
+      labels:
+        app: mao-simulator
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: simulator
+          image: REPLACE_FIXTURE_IMAGE
+          imagePullPolicy: Never
+          command: [/usr/local/bin/mao-simulator]
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: repositories, mountPath: /fixture-repositories}
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+      volumes:
+        - name: repositories
+          hostPath: {path: /fixture-repositories, type: Directory}
+        - name: tls
+          secret:
+            secretName: mao-simulator-tls

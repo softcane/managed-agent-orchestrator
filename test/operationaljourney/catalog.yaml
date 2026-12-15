@@ -1,0 +1,153 @@
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: operational-workspace
+spec:
+  networkPolicyManagement: Managed
+  networkPolicy:
+    ingress: []
+    egress:
+      - to:
+          - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            podSelector: {matchLabels: {k8s-app: kube-dns}}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - to:
+          - podSelector: {matchLabels: {app: mao-simulator}}
+        ports: [{protocol: TCP, port: 8443}]
+      - to:
+          - ipBlock: {cidr: 192.0.2.1/32}
+        ports: [{protocol: TCP, port: 443}]
+  podTemplate:
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      volumes:
+        - name: workspace
+          emptyDir: {}
+      containers:
+        - name: worker
+          image: REPLACE_FIXTURE_IMAGE
+          imagePullPolicy: Never
+          env:
+            - name: MAO_POD_UID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+          resources:
+            requests: {cpu: 100m, memory: 32Mi}
+            limits: {cpu: '1', memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata:
+  name: operational
+spec:
+  provider: OpenAI
+  source: {id: fixture_operational}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata:
+  name: operational
+spec:
+  provider: OpenAI
+  source: {selfHosted: true}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata:
+  name: operational
+spec:
+  agentRef: {name: operational}
+  environmentRef: {name: operational}
+  account: fixture
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: operational-workspace}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: fixture-connector, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: operational
+spec:
+  reviewRequired: false
+  timeout: 12m
+  coordinator:
+    profileRef: {name: operational}
+    instructions: Push the tested arithmetic commit, ask for the expected scope, and save a result.
+    outputKinds: {answer: Text}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata:
+  name: operational-claude
+spec:
+  provider: Anthropic
+  source: {id: fixture_claude}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata:
+  name: operational-claude
+spec:
+  provider: Anthropic
+  source: {id: fixture_self_hosted}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata:
+  name: operational-claude
+spec:
+  agentRef: {name: operational-claude}
+  environmentRef: {name: operational-claude}
+  account: fixture
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: operational-workspace}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: fixture-claude-environment, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: operational-claude
+spec:
+  reviewRequired: false
+  timeout: 12m
+  coordinator:
+    profileRef: {name: operational-claude}
+    instructions: Push the tested arithmetic commit and save the result.
+    outputKinds: {answer: Text}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: operational-reviewed
+spec:
+  reviewRequired: true
+  timeout: 12m
+  coordinator:
+    profileRef: {name: operational}
+    instructions: Push the tested arithmetic fix, request an independent review, then finish the task.
+    outputKinds: {answer: Text}
+  roles:
+    - name: reviewer
+      profileRef: {name: operational}
+      instructions: Fetch the authored Git commit and independently run its arithmetic test.
+      outputKinds: {review: Text}
+      closeAfterResult: true
+  requiredWork:
+    - {key: verification, role: reviewer}

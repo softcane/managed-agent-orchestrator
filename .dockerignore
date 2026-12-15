@@ -1,0 +1,12 @@
+*
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/
+**/*_test.go
+!LICENSE
+!hack/
+hack/*
+!hack/collect-go-licenses.sh
+!hack/collect-debian-licenses.sh

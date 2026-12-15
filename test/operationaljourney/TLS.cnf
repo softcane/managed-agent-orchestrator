@@ -1,0 +1,13 @@
+[req]
+prompt = no
+distinguished_name = dn
+x509_extensions = extensions
+
+[dn]
+CN = mao-simulator
+
+[extensions]
+subjectAltName = DNS:mao-simulator,DNS:localhost,IP:127.0.0.1
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,digitalSignature,keyCertSign
+extendedKeyUsage = serverAuth

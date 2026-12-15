@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mao-http
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: managed-agent-orchestrator
+    orchestration.softcane.io/build: {{ .Values.activeBuild | quote }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

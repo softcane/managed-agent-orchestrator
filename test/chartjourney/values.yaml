@@ -1,0 +1,8 @@
+activeBuild: v1
+workers:
+  v1:
+    image: orchestrator:test-v1
+    replicas: 1
+storage:
+  className: standard
+  accessMode: ReadWriteOnce

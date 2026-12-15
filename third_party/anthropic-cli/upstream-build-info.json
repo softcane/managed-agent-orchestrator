@@ -1,0 +1,411 @@
+{
+  "GoVersion": "go1.26.10",
+  "Path": "ant",
+  "Main": {},
+  "Deps": [
+    {
+      "Path": "cloud.google.com/go/compute/metadata",
+      "Version": "v0.9.0",
+      "Sum": "h1:pDUj4QMoPejqq20dK0Pg2N4yG9zIkYGdBtwLoEkH9Zs="
+    },
+    {
+      "Path": "github.com/anthropics/anthropic-cli/v2",
+      "Version": "(devel)"
+    },
+    {
+      "Path": "github.com/anthropics/anthropic-sdk-go/v2",
+      "Version": "v2.12.0",
+      "Sum": "h1:k5AHnteatEw2ZOF+xFWTu60hn2yAr+Yi9FF/5izmQGU="
+    },
+    {
+      "Path": "github.com/atotto/clipboard",
+      "Version": "v0.1.4",
+      "Sum": "h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2",
+      "Version": "v1.38.0",
+      "Sum": "h1:UCRQ5mlqcFk9HJDIqENSLR3wiG1VTWlyUfLDEvY7RxU="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/config",
+      "Version": "v1.27.27",
+      "Sum": "h1:HdqgGt1OAP0HkEDDShEl0oSYa9ZZBSOmKpdpsDMdO90="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/credentials",
+      "Version": "v1.17.27",
+      "Sum": "h1:2raNba6gr2IfA0eqqiP2XiQ0UVOpGPgDSi0I9iAP+UI="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/feature/ec2/imds",
+      "Version": "v1.16.11",
+      "Sum": "h1:KreluoV8FZDEtI6Co2xuNk/UqI9iwMrOx/87PBNIKqw="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/internal/configsources",
+      "Version": "v1.3.15",
+      "Sum": "h1:SoNJ4RlFEQEbtDcCEt+QG56MY4fm4W8rYirAmq+/DdU="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/internal/endpoints/v2",
+      "Version": "v2.6.15",
+      "Sum": "h1:C6WHdGnTDIYETAm5iErQUiVNsclNx9qbJVPIt03B6bI="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/internal/ini",
+      "Version": "v1.8.0",
+      "Sum": "h1:hT8rVHwugYE2lEfdFE0QWVo81lF7jMrYJVDWI+f+VxU="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding",
+      "Version": "v1.11.3",
+      "Sum": "h1:dT3MqvGhSoaIhRseqw2I0yH81l7wiR2vjs57O51EAm8="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/service/internal/presigned-url",
+      "Version": "v1.11.17",
+      "Sum": "h1:HGErhhrxZlQ044RiM+WdoZxp0p+EGM62y3L6pwA4olE="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/service/sso",
+      "Version": "v1.22.4",
+      "Sum": "h1:BXx0ZIxvrJdSgSvKTZ+yRBeSqqgPM89VPlulEcl37tM="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/service/ssooidc",
+      "Version": "v1.26.4",
+      "Sum": "h1:yiwVzJW2ZxZTurVbYWA7QOrAaCYQR72t0wrSBfoesUE="
+    },
+    {
+      "Path": "github.com/aws/aws-sdk-go-v2/service/sts",
+      "Version": "v1.30.3",
+      "Sum": "h1:ZsDKRLXGWHk8WdtyYMoGNO7bTudrvuKpDKgMVRlepGE="
+    },
+    {
+      "Path": "github.com/aws/smithy-go",
+      "Version": "v1.22.5",
+      "Sum": "h1:P9ATCXPMb2mPjYBgueqJNCA5S9UfktsW0tTxi+a7eqw="
+    },
+    {
+      "Path": "github.com/aymanbagabas/go-osc52/v2",
+      "Version": "v2.0.1",
+      "Sum": "h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k="
+    },
+    {
+      "Path": "github.com/bahlo/generic-list-go",
+      "Version": "v0.2.0",
+      "Sum": "h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk="
+    },
+    {
+      "Path": "github.com/buger/jsonparser",
+      "Version": "v1.1.2",
+      "Sum": "h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJk="
+    },
+    {
+      "Path": "github.com/cenkalti/backoff/v5",
+      "Version": "v5.0.3",
+      "Sum": "h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM="
+    },
+    {
+      "Path": "github.com/cespare/xxhash/v2",
+      "Version": "v2.3.0",
+      "Sum": "h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs="
+    },
+    {
+      "Path": "github.com/charmbracelet/bubbles",
+      "Version": "v0.21.0",
+      "Sum": "h1:9TdC97SdRVg/1aaXNVWfFH3nnLAwOXr8Fn6u6mfQdFs="
+    },
+    {
+      "Path": "github.com/charmbracelet/bubbletea",
+      "Version": "v1.3.6",
+      "Sum": "h1:VkHIxPJQeDt0aFJIsVxw8BQdh/F/L2KKZGsK6et5taU="
+    },
+    {
+      "Path": "github.com/charmbracelet/colorprofile",
+      "Version": "v0.2.3-0.20250311203215-f60798e515dc",
+      "Sum": "h1:4pZI35227imm7yK2bGPcfpFEmuY1gc2YSTShr4iJBfs="
+    },
+    {
+      "Path": "github.com/charmbracelet/lipgloss",
+      "Version": "v1.1.0",
+      "Sum": "h1:vYXsiLHVkK7fp74RkV7b2kq9+zDLoEU4MZoFqR/noCY="
+    },
+    {
+      "Path": "github.com/charmbracelet/x/ansi",
+      "Version": "v0.9.3",
+      "Sum": "h1:BXt5DHS/MKF+LjuK4huWrC6NCvHtexww7dMayh6GXd0="
+    },
+    {
+      "Path": "github.com/charmbracelet/x/cellbuf",
+      "Version": "v0.0.13-0.20250311204145-2c3ea96c31dd",
+      "Sum": "h1:vy0GVL4jeHEwG5YOXDmi86oYw2yuYUGqz6a8sLwg0X8="
+    },
+    {
+      "Path": "github.com/charmbracelet/x/term",
+      "Version": "v0.2.1",
+      "Sum": "h1:AQeHeLZ1OqSXhrAWpYUtZyX1T3zVxfpZuEQMIQaGIAQ="
+    },
+    {
+      "Path": "github.com/cpuguy83/go-md2man/v2",
+      "Version": "v2.0.2",
+      "Sum": "h1:p1EgwI/C7NhT0JmVkwCD2ZBK8j4aeHQX2pMHHBfMQ6w="
+    },
+    {
+      "Path": "github.com/creack/pty",
+      "Version": "v1.1.24",
+      "Sum": "h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s="
+    },
+    {
+      "Path": "github.com/go-logr/logr",
+      "Version": "v1.4.3",
+      "Sum": "h1:CjnDlHq8ikf6E492q6eKboGOC0T8CDaOvkHCIg8idEI="
+    },
+    {
+      "Path": "github.com/go-logr/stdr",
+      "Version": "v1.2.2",
+      "Sum": "h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag="
+    },
+    {
+      "Path": "github.com/goccy/go-yaml",
+      "Version": "v1.18.0",
+      "Sum": "h1:8W7wMFS12Pcas7KU+VVkaiCng+kG8QiFeFwzFb+rwuw="
+    },
+    {
+      "Path": "github.com/google/uuid",
+      "Version": "v1.6.0",
+      "Sum": "h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0="
+    },
+    {
+      "Path": "github.com/grpc-ecosystem/grpc-gateway/v2",
+      "Version": "v2.27.7",
+      "Sum": "h1:X+2YciYSxvMQK0UZ7sg45ZVabVZBeBuvMkmuI2V3Fak="
+    },
+    {
+      "Path": "github.com/invopop/jsonschema",
+      "Version": "v0.14.0",
+      "Sum": "h1:MHQqLhvpNUZfw+hM3AZDYK7jxO8FZoQeQM77g8iyZjg="
+    },
+    {
+      "Path": "github.com/itchyny/json2yaml",
+      "Version": "v0.1.4",
+      "Sum": "h1:/pErVOXGG5iTyXHi/QKR4y3uzhLjGTEmmJIy97YT+k8="
+    },
+    {
+      "Path": "github.com/lucasb-eyer/go-colorful",
+      "Version": "v1.2.0",
+      "Sum": "h1:1nnpGOrhyZZuNyfu1QjKiUICQ74+3FNCN69Aj6K7nkY="
+    },
+    {
+      "Path": "github.com/mattn/go-isatty",
+      "Version": "v0.0.20",
+      "Sum": "h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY="
+    },
+    {
+      "Path": "github.com/mattn/go-runewidth",
+      "Version": "v0.0.16",
+      "Sum": "h1:E5ScNMtiwvlvB5paMFdw9p4kSQzbXFikJ5SQO6TULQc="
+    },
+    {
+      "Path": "github.com/muesli/ansi",
+      "Version": "v0.0.0-20230316100256-276c6243b2f6",
+      "Sum": "h1:ZK8zHtRHOkbHy6Mmr5D264iyp3TiX5OmNcI5cIARiQI="
+    },
+    {
+      "Path": "github.com/muesli/cancelreader",
+      "Version": "v0.2.2",
+      "Sum": "h1:3I4Kt4BQjOR54NavqnDogx/MIoWBFa0StPA8ELUXHmA="
+    },
+    {
+      "Path": "github.com/muesli/reflow",
+      "Version": "v0.3.0",
+      "Sum": "h1:IFsN6K9NfGtjeggFP+68I4chLZV2yIKsXJFNZ+eWh6s="
+    },
+    {
+      "Path": "github.com/muesli/termenv",
+      "Version": "v0.16.0",
+      "Sum": "h1:S5AlUN9dENB57rsbnkPyfdGuWIlkmzJjbFf0Tf5FWUc="
+    },
+    {
+      "Path": "github.com/pb33f/ordered-map/v2",
+      "Version": "v2.3.1",
+      "Sum": "h1:5319HDO0aw4DA4gzi+zv4FXU9UlSs3xGZ40wcP1nBjY="
+    },
+    {
+      "Path": "github.com/rivo/uniseg",
+      "Version": "v0.4.7",
+      "Sum": "h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ="
+    },
+    {
+      "Path": "github.com/russross/blackfriday/v2",
+      "Version": "v2.1.0",
+      "Sum": "h1:JIOH55/0cWyOuilr9/qlrm0BSXldqnqwMsf35Ld67mk="
+    },
+    {
+      "Path": "github.com/standard-webhooks/standard-webhooks/libraries",
+      "Version": "v0.0.1",
+      "Sum": "h1:uOfcYT+3QungH6tIGSVCR/Y3KJmgJiHcojJbMTPDZAI="
+    },
+    {
+      "Path": "github.com/tidwall/gjson",
+      "Version": "v1.18.0",
+      "Sum": "h1:FIDeeyB800efLX89e5a8Y0BNH+LOngJyGrIWxG2FKQY="
+    },
+    {
+      "Path": "github.com/tidwall/match",
+      "Version": "v1.1.1",
+      "Sum": "h1:+Ho715JplO36QYgwN9PGYNhgZvoUSc9X2c80KVTi+GA="
+    },
+    {
+      "Path": "github.com/tidwall/pretty",
+      "Version": "v1.2.1",
+      "Sum": "h1:qjsOFOWWQl+N3RsoF5/ssm1pHmJJwhjlSbZ51I6wMl4="
+    },
+    {
+      "Path": "github.com/tidwall/sjson",
+      "Version": "v1.2.5",
+      "Sum": "h1:kLy8mja+1c9jlljvWTlSazM7cKDRfJuR/bOJhcY5NcY="
+    },
+    {
+      "Path": "github.com/urfave/cli-docs/v3",
+      "Version": "v3.0.0-alpha6",
+      "Sum": "h1:w/l/N0xw1rO/aHRIGXJ0lDwwYFOzilup1qGvIytP3BI="
+    },
+    {
+      "Path": "github.com/urfave/cli/v3",
+      "Version": "v3.4.1",
+      "Sum": "h1:1M9UOCy5bLmGnuu1yn3t3CB4rG79Rtoxuv1sPhnm6qM="
+    },
+    {
+      "Path": "github.com/xo/terminfo",
+      "Version": "v0.0.0-20220910002029-abceb7e1c41e",
+      "Sum": "h1:JVG44RsyaB9T2KIHavMF/ppJZNG9ZpyihvCd0w101no="
+    },
+    {
+      "Path": "go.opentelemetry.io/auto/sdk",
+      "Version": "v1.2.1",
+      "Sum": "h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel",
+      "Version": "v1.40.0",
+      "Sum": "h1:oA5YeOcpRTXq6NN7frwmwFR0Cn3RhTVZvXsP4duvCms="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/exporters/otlp/otlptrace",
+      "Version": "v1.40.0",
+      "Sum": "h1:QKdN8ly8zEMrByybbQgv8cWBcdAarwmIPZ6FThrWXJs="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc",
+      "Version": "v1.40.0",
+      "Sum": "h1:DvJDOPmSWQHWywQS6lKL+pb8s3gBLOZUtw4N+mavW1I="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp",
+      "Version": "v1.40.0",
+      "Sum": "h1:wVZXIWjQSeSmMoxF74LzAnpVQOAFDo3pPji9Y4SOFKc="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/metric",
+      "Version": "v1.40.0",
+      "Sum": "h1:rcZe317KPftE2rstWIBitCdVp89A2HqjkxR3c11+p9g="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/sdk",
+      "Version": "v1.40.0",
+      "Sum": "h1:KHW/jUzgo6wsPh9At46+h4upjtccTmuZCFAc9OJ71f8="
+    },
+    {
+      "Path": "go.opentelemetry.io/otel/trace",
+      "Version": "v1.40.0",
+      "Sum": "h1:WA4etStDttCSYuhwvEa8OP8I5EWu24lkOzp+ZYblVjw="
+    },
+    {
+      "Path": "go.opentelemetry.io/proto/otlp",
+      "Version": "v1.9.0",
+      "Sum": "h1:l706jCMITVouPOqEnii2fIAuO3IVGBRPV5ICjceRb/A="
+    },
+    {
+      "Path": "go.yaml.in/yaml/v4",
+      "Version": "v4.0.0-rc.2",
+      "Sum": "h1:/FrI8D64VSr4HtGIlUtlFMGsm7H7pWTbj6vOLVZcA6s="
+    },
+    {
+      "Path": "golang.org/x/net",
+      "Version": "v0.49.0",
+      "Sum": "h1:eeHFmOGUTtaaPSGNmjBKpbng9MulQsJURQUAfUwY++o="
+    },
+    {
+      "Path": "golang.org/x/oauth2",
+      "Version": "v0.34.0",
+      "Sum": "h1:hqK/t4AKgbqWkdkcAeI8XLmbK+4m4G5YeQRrmiotGlw="
+    },
+    {
+      "Path": "golang.org/x/sync",
+      "Version": "v0.19.0",
+      "Sum": "h1:vV+1eWNmZ5geRlYjzm2adRgW2/mcpevXNg50YZtPCE4="
+    },
+    {
+      "Path": "golang.org/x/sys",
+      "Version": "v0.40.0",
+      "Sum": "h1:DBZZqJ2Rkml6QMQsZywtnjnnGvHza6BTfYFWY9kjEWQ="
+    },
+    {
+      "Path": "golang.org/x/text",
+      "Version": "v0.33.0",
+      "Sum": "h1:B3njUFyqtHDUI5jMn1YIr5B0IE2U0qck04r6d4KPAxE="
+    },
+    {
+      "Path": "google.golang.org/genproto/googleapis/api",
+      "Version": "v0.0.0-20260128011058-8636f8732409",
+      "Sum": "h1:merA0rdPeUV3YIIfHHcH4qBkiQAc1nfCKSI7lB4cV2M="
+    },
+    {
+      "Path": "google.golang.org/genproto/googleapis/rpc",
+      "Version": "v0.0.0-20260128011058-8636f8732409",
+      "Sum": "h1:H86B94AW+VfJWDqFeEbBPhEtHzJwJfTbgE2lZa54ZAQ="
+    },
+    {
+      "Path": "google.golang.org/grpc",
+      "Version": "v1.78.0",
+      "Sum": "h1:K1XZG/yGDJnzMdd/uZHAkVqJE+xIDOcmdSFZkBUicNc="
+    },
+    {
+      "Path": "google.golang.org/protobuf",
+      "Version": "v1.36.11",
+      "Sum": "h1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBNVE="
+    }
+  ],
+  "Settings": [
+    {
+      "Key": "-buildmode",
+      "Value": "exe"
+    },
+    {
+      "Key": "-compiler",
+      "Value": "gc"
+    },
+    {
+      "Key": "-ldflags",
+      "Value": "-s -w -X main.version=2.12.0 -X main.commit=a9f6ae9cfca88109ea2b84d14db9c2365ba32afe"
+    },
+    {
+      "Key": "CGO_ENABLED",
+      "Value": "0"
+    },
+    {
+      "Key": "GOARCH",
+      "Value": "arm64"
+    },
+    {
+      "Key": "GOOS",
+      "Value": "linux"
+    },
+    {
+      "Key": "GOARM64",
+      "Value": "v8.0"
+    }
+  ]
+}

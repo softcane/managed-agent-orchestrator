@@ -1,0 +1,240 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: workflowtemplates.orchestration.softcane.io
+spec:
+  group: orchestration.softcane.io
+  names:
+    kind: WorkflowTemplate
+    listKind: WorkflowTemplateList
+    plural: workflowtemplates
+    singular: workflowtemplate
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: WorkflowTemplate declares the team and results for a task.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: WorkflowTemplateSpec defines a task deadline and its assignment
+              recipes.
+            properties:
+              coordinator:
+                description: Coordinator declares the lead participant and its required
+                  results.
+                properties:
+                  instructions:
+                    description: Instructions describe the work assigned to this participant.
+                    maxLength: 8192
+                    minLength: 1
+                    type: string
+                  outputKinds:
+                    additionalProperties:
+                      description: OutputKind determines how the submitted result
+                        is validated.
+                      enum:
+                      - Text
+                      - JSON
+                      - Patch
+                      type: string
+                    description: OutputKinds maps each required result name to its
+                      validation kind.
+                    maxProperties: 8
+                    minProperties: 1
+                    type: object
+                    x-kubernetes-validations:
+                    - message: output name must be a DNS label
+                      rule: self.all(name, name.size() <= 63 && name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))
+                  profileRef:
+                    description: ProfileRef selects the provider binding in this namespace.
+                    properties:
+                      name:
+                        description: Name is the name of the referenced object in
+                          this object's namespace.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - instructions
+                - outputKinds
+                - profileRef
+                type: object
+              durable:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              limits:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              requiredWork:
+                description: RequiredWork declares work items that must be accounted
+                  for before completion.
+                items:
+                  description: WorkItem declares work to account for before accepting
+                    task completion.
+                  properties:
+                    key:
+                      description: Key uniquely identifies this required work item
+                        within the template.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    role:
+                      description: Role names the participant responsible for this
+                        work item.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - key
+                  - role
+                  type: object
+                maxItems: 1000
+                type: array
+                x-kubernetes-list-map-keys:
+                - key
+                x-kubernetes-list-type: map
+              reviewRequired:
+                description: |-
+                  ReviewRequired selects whether repository delivery needs another assigned member's approval.
+                  This is required so repository attachment never silently chooses team structure.
+                type: boolean
+              roles:
+                description: Roles declares the named participants that may receive
+                  delegated work.
+                items:
+                  description: RoleSpec defines a reusable assignment recipe within
+                    a workflow.
+                  properties:
+                    closeAfterResult:
+                      default: false
+                      description: CloseAfterResult releases the worker session after
+                        its terminal result is acknowledged.
+                      type: boolean
+                    delegateRoles:
+                      description: DelegateRoles names roles that this role may delegate
+                        work to.
+                      items:
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    dependsOn:
+                      description: DependsOn names roles whose results must be available
+                        before this role starts.
+                      items:
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    instructions:
+                      description: Instructions describe the work assigned to this
+                        participant.
+                      maxLength: 8192
+                      minLength: 1
+                      type: string
+                    name:
+                      description: Name uniquely identifies this role within the workflow
+                        template.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    outputKinds:
+                      additionalProperties:
+                        description: OutputKind determines how the submitted result
+                          is validated.
+                        enum:
+                        - Text
+                        - JSON
+                        - Patch
+                        type: string
+                      description: OutputKinds maps each required result name to its
+                        validation kind.
+                      maxProperties: 8
+                      minProperties: 1
+                      type: object
+                      x-kubernetes-validations:
+                      - message: output name must be a DNS label
+                        rule: self.all(name, name.size() <= 63 && name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))
+                    profileRef:
+                      description: ProfileRef selects the provider binding in this
+                        namespace.
+                      properties:
+                        name:
+                          description: Name is the name of the referenced object in
+                            this object's namespace.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - instructions
+                  - name
+                  - outputKinds
+                  - profileRef
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              timeout:
+                description: Timeout is a positive Go duration measured from task
+                  acceptance, including queueing, pauses, and waits.
+                maxLength: 64
+                type: string
+                x-kubernetes-validations:
+                - message: timeout must be a positive Go duration
+                  rule: duration(self) > duration('0s')
+            required:
+            - coordinator
+            - reviewRequired
+            - timeout
+            type: object
+            x-kubernetes-validations:
+            - message: WorkflowTemplate durable and limits were removed
+              rule: '!has(self.durable) && !has(self.limits)'
+            - message: coordinator is reserved as a role name
+              rule: '!has(self.roles) || self.roles.all(role, role.name != ''coordinator'')'
+            - message: dependencies and delegation targets must name declared roles
+              rule: '!has(self.roles) || self.roles.all(role, (!has(role.dependsOn)
+                || role.dependsOn.all(name, self.roles.exists(target, target.name
+                == name))) && (!has(role.delegateRoles) || role.delegateRoles.all(name,
+                self.roles.exists(target, target.name == name))))'
+            - message: required work must name a declared role
+              rule: '!has(self.requiredWork) || (has(self.roles) && self.requiredWork.all(item,
+                self.roles.exists(role, role.name == item.role)))'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

@@ -1,0 +1,13 @@
+{
+  "workflow": "first-task",
+  "goal": "Read README.md and the build files. Add FIRST_TASK.md with a short, accurate explanation of what this repository does and one existing local verification command. Cite the file that defines that command. Change only FIRST_TASK.md. Check the content against the source, then commit and push your assigned branch.",
+  "checkout": ["project"],
+  "repositories": {
+    "project": {
+      "url": "https://github.com/OWNER/REPOSITORY.git",
+      "ref": "refs/heads/main",
+      "access": "write",
+      "credential_ref": {"name": "project-git", "key": "token"}
+    }
+  }
+}

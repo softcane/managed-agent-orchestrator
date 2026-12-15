@@ -1,0 +1,20 @@
+/bin/
+/dist/
+/cover.out
+/.private/
+/.env
+/.env.*
+!/.env.example
+/docs/evidence/private
+
+# Internal development material is never part of the public source tree.
+/examples/
+/experiments/
+/exp/
+/docs/evidence/
+/docs/internal/
+/test/agentcomparison/
+
+# Generated Python bytecode may contain absolute local source paths.
+__pycache__/
+*.py[cod]

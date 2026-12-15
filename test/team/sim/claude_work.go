@@ -1,0 +1,113 @@
+package sim
+
+import (
+	"net/http"
+	"strings"
+)
+
+const (
+	// ClaudeEnvironment is the default self-hosted fixture work queue.
+	ClaudeEnvironment = "fixture_self_hosted"
+	// ClaudeEnvironmentKey authenticates work mutations in the fixture queue.
+	ClaudeEnvironmentKey = "fixture-claude-environment-key"
+	claudeTimestamp      = "2026-01-01T00:00:00Z"
+)
+
+// ClaudeWorkSecret is a fixture-only credential unique to a simulated session.
+func ClaudeWorkSecret(sessionID string) string { return "fixture-work-secret-sensitive:" + sessionID }
+
+func (s *Simulator) claudeEnvironment() string {
+	if s.EnvironmentID != "" {
+		return s.EnvironmentID
+	}
+	return ClaudeEnvironment
+}
+
+func (s *Simulator) claudeWorkPath() string {
+	return "/v1/environments/" + s.claudeEnvironment() + "/work"
+}
+
+func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, s.claudeWorkPath())
+	auth := r.Header.Get("Authorization")
+	if path == "/poll" && r.Method == http.MethodGet && auth == "Bearer "+ClaudeEnvironmentKey {
+		for _, session := range s.sessions {
+			if !s.isClaudeWork(session) || session.Deleted || session.workPolled {
+				continue
+			}
+			session.workPolled, session.workState = true, "queued"
+			result := session.claudeWorkView()
+			result["secret"] = ClaudeWorkSecret(session.ID)
+			writeJSON(w, result)
+			return
+		}
+		writeJSON(w, nil)
+		return
+	}
+	if path == "" && r.Method == http.MethodGet && auth == "Bearer "+ClaudeEnvironmentKey {
+		var records = make([]map[string]any, 0)
+		for _, session := range s.sessions {
+			if s.isClaudeWork(session) && session.workPolled {
+				records = append(records, session.claudeWorkView())
+			}
+		}
+		page(w, records)
+		return
+	}
+	id, endpoint, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	session := s.session(strings.TrimPrefix(id, "work_"))
+	if session == nil || id != "work_"+session.ID || !s.isClaudeWork(session) || !session.workPolled {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && endpoint == "" && auth == "Bearer "+ClaudeKey:
+		writeJSON(w, session.claudeWorkView())
+	case r.Method == http.MethodPost && endpoint == "ack" && auth == "Bearer "+ClaudeEnvironmentKey && session.workState == "queued":
+		session.workState = "starting"
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && endpoint == "stop" && auth == "Bearer "+ClaudeEnvironmentKey:
+		session.workState = "stopped"
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Simulator) isClaudeWork(session *Session) bool {
+	return session.Provider == "anthropic" && session.resource["environment_id"] == s.claudeEnvironment()
+}
+
+func (s *Session) claudeWorkView() map[string]any {
+	work := map[string]any{
+		"id": "work_" + s.ID, "type": "work", "environment_id": s.resource["environment_id"],
+		"state": s.workState, "data": map[string]string{"type": "session", "id": s.ID},
+	}
+	if s.workState == "starting" || s.workState == "active" {
+		work["acknowledged_at"] = claudeTimestamp
+	}
+	if s.workState == "active" {
+		work["latest_heartbeat_at"] = claudeTimestamp
+	}
+	return work
+}
+
+func (s *Simulator) claudeWorkFixture(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Session string `json:"session"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	session := s.session(input.Session)
+	if r.URL.Path == "/fixture/claude-work-status" && session != nil && s.isClaudeWork(session) && session.workPolled {
+		writeJSON(w, session.claudeWorkView())
+		return
+	}
+	if session == nil || !s.isClaudeWork(session) || session.Deleted || session.workState != "starting" {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	session.workState = "active"
+	w.WriteHeader(http.StatusNoContent)
+}

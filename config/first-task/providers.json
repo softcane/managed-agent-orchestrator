@@ -1,0 +1,5 @@
+{
+  "accounts": [
+    {"name": "openai-first", "provider": "openai", "apiKeyEnv": "OPENAI_API_KEY"}
+  ]
+}

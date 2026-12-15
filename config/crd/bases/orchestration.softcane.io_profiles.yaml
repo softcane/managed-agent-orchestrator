@@ -1,0 +1,175 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: profiles.orchestration.softcane.io
+spec:
+  group: orchestration.softcane.io
+  names:
+    kind: Profile
+    listKind: ProfileList
+    plural: profiles
+    singular: profile
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Profile selects a provider binding and dedicated compute policy.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ProfileSpec pairs catalog resources with a provider account
+              and compute settings.
+            properties:
+              account:
+                description: Account names a provider account configured in the orchestrator
+                  deployment.
+                maxLength: 128
+                pattern: ^\S+$
+                type: string
+              agentRef:
+                description: AgentRef selects the provider agent in this namespace.
+                properties:
+                  name:
+                    description: Name is the name of the referenced object in this
+                      object's namespace.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              containerSize:
+                description: ContainerSize selects the provider's self-hosted container
+                  size.
+                enum:
+                - Small
+                - Medium
+                - Large
+                type: string
+              environmentRef:
+                description: EnvironmentRef selects the provider environment in this
+                  namespace.
+                properties:
+                  name:
+                    description: Name is the name of the referenced object in this
+                      object's namespace.
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              mode:
+                default: SelfHosted
+                description: Mode selects hosted sessions or dedicated self-hosted
+                  compute.
+                enum:
+                - Hosted
+                - SelfHosted
+                type: string
+              review:
+                description: Review selects the provider's review behavior for submitted
+                  work.
+                enum:
+                - None
+                - AutoReview
+                type: string
+              sandbox:
+                description: Sandbox configures dedicated compute when mode is SelfHosted.
+                properties:
+                  containerName:
+                    description: ContainerName identifies the connector container
+                      in the template.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  credentialRef:
+                    description: CredentialRef selects the same-namespace Secret key
+                      for the connector.
+                    properties:
+                      key:
+                        description: Key selects one entry in the Secret.
+                        maxLength: 253
+                        pattern: ^[a-zA-Z0-9._-]+$
+                        type: string
+                      name:
+                        description: Name is the Secret name in this object's namespace.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                  templateRef:
+                    description: TemplateRef selects a same-namespace Agent Sandbox
+                      template.
+                    properties:
+                      name:
+                        description: Name is the name of the referenced object in
+                          this object's namespace.
+                        maxLength: 253
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  workingDirectory:
+                    default: /workspace
+                    description: WorkingDirectory is the clean absolute path used
+                      by the connector.
+                    maxLength: 4096
+                    pattern: ^/
+                    type: string
+                    x-kubernetes-validations:
+                    - message: working directory must be a clean absolute path
+                      rule: self == '/' || (!self.endsWith('/') && !self.contains('//')
+                        && !self.matches('(^|/)[.][.]?(/|$)'))
+                required:
+                - containerName
+                - credentialRef
+                - templateRef
+                type: object
+              spendControl:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              timeoutSeconds:
+                description: These schema guards reject removed fields before Kubernetes
+                  can prune them.
+                format: int64
+                type: integer
+            required:
+            - account
+            - agentRef
+            - environmentRef
+            type: object
+            x-kubernetes-validations:
+            - message: SelfHosted requires sandbox and Hosted forbids it
+              rule: (!has(self.mode) || self.mode == 'SelfHosted') == has(self.sandbox)
+            - message: Profile timeoutSeconds and spendControl were removed
+              rule: '!has(self.timeoutSeconds) && !has(self.spendControl)'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
