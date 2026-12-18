@@ -13,6 +13,10 @@ a separate Sandbox for each assignment that checks out code.
 private and put access control in front of it. Review pushed changes before
 merging them.
 
+## Workflow example
+
+![WorkflowTemplate CR with a coordinator and reviewer, followed by task submission, managed agent execution, Git review, saved results and cleanup.](docs/assets/task-flow-new.gif)
+
 ## Run your first task
 
 Ask one OpenAI agent to read a repository and add `FIRST_TASK.md` explaining
