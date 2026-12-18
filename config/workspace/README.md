@@ -86,7 +86,7 @@ a decision, the helper checks clean Git status and exact commits in the
 reviewer's checkout. Tests run through the agent's regular shell.
 See [repository work and review](../../docs/durable-running.md).
 
-`hack/test-durable-workspace.sh` creates a disposable Kind cluster with Agent
+`make test-e2e` creates a disposable Kind cluster with Agent
 Sandbox and network-policy enforcement. It exercises workspace preparation and
 gated startup with a simulated connector. The harness writes evidence to the
 directory printed on exit, or to `MAO_WORKSPACE_EVIDENCE` when set.

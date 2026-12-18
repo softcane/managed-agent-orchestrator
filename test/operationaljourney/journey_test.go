@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -192,11 +194,10 @@ func TestOperationalJourney(t *testing.T) {
 
 func newJourney(t *testing.T) *journey {
 	t.Helper()
-	api := os.Getenv("MAO_OPERATIONAL_HTTP")
-	if api == "" {
+	kubeContext := os.Getenv("MAO_OPERATIONAL_CONTEXT")
+	if kubeContext == "" {
 		t.Skip("run hack/test-operational.sh")
 	}
-	kubeContext := os.Getenv("MAO_OPERATIONAL_CONTEXT")
 	namespace := os.Getenv("MAO_OPERATIONAL_NAMESPACE")
 	if !strings.HasPrefix(kubeContext, "kind-mao-ops-") || namespace != "mao-journey" || os.Getenv("KUBECONFIG") == "" {
 		t.Fatal("the operational journey requires its disposable Kind context and private kubeconfig")
@@ -210,18 +211,31 @@ func newJourney(t *testing.T) *journey {
 		t.Fatal("fixture CA could not be parsed")
 	}
 	httpClient := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
-		Timeout:   10 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			// Close idle tunnels before the fixture server's 30-second timeout.
+			IdleConnTimeout: 10 * time.Second,
+		},
+		Timeout: 10 * time.Second,
 	}
 	t.Cleanup(httpClient.CloseIdleConnections)
-	temporal, err := client.DialContext(ctx, client.Options{HostPort: os.Getenv("MAO_OPERATIONAL_TEMPORAL")})
-	must(t, err)
-	t.Cleanup(temporal.Close)
-	return &journey{
-		t: t, ctx: ctx, http: httpClient, temporal: temporal, api: api,
-		simulator: os.Getenv("MAO_OPERATIONAL_SIMULATOR"), namespace: namespace,
+	j := &journey{
+		t: t, ctx: ctx, http: httpClient, namespace: namespace,
 		context: kubeContext, evidence: os.Getenv("MAO_OPERATIONAL_EVIDENCE"),
 	}
+	address := j.forward("temporal", "7233")
+	t.Setenv("MAO_TEMPORAL_CLI_ADDRESS", address)
+	preflight := exec.CommandContext(ctx, "../../hack/preflight.sh", kubeContext, namespace, "standard", "operational-workspace")
+	preflight.Env = append(os.Environ(), "MAO_PREFLIGHT_BUILD=v1", "MAO_PREFLIGHT_LOCAL_IMAGES=1")
+	output, err := preflight.CombinedOutput()
+	must(t, os.WriteFile(filepath.Join(j.evidence, "preflight.log"), output, 0600))
+	must(t, err)
+	j.temporal, err = client.DialContext(ctx, client.Options{HostPort: address})
+	must(t, err)
+	t.Cleanup(j.temporal.Close)
+	j.api = j.forwardHTTP()
+	j.simulator = "https://" + j.forward("mao-simulator", "8443")
+	return j
 }
 
 func must(t *testing.T, err error) {
@@ -270,6 +284,12 @@ func (j *journey) exchange(base, method, path, key string, value any) (int, []by
 func (j *journey) request(base, method, path, key string, value any, want int) []byte {
 	j.t.Helper()
 	code, raw, err := j.exchange(base, method, path, key, value)
+	// kubectl exits on a stream reset even when the simulator Pod is healthy.
+	// Reconnect once on a refused dial, before any request could be delivered.
+	if base == j.simulator && errors.Is(err, syscall.ECONNREFUSED) {
+		j.simulator = "https://" + j.forward("mao-simulator", "8443")
+		code, raw, err = j.exchange(j.simulator, method, path, key, value)
+	}
 	must(j.t, err)
 	if code != want {
 		j.t.Fatalf("%s %s returned %d, want %d: %s", method, path, code, want, raw)
@@ -652,17 +672,22 @@ func (j *journey) installV2() {
 	j.request(j.api, http.MethodGet, "/readyz", "", nil, http.StatusOK)
 }
 
-var forwardLine = regexp.MustCompile(`Forwarding from (127\.0\.0\.1:[0-9]+) -> 8080`)
+var forwardLine = regexp.MustCompile(`Forwarding from (127\.0\.0\.1:[0-9]+) -> `)
 
 func (j *journey) forwardHTTP() string {
 	j.t.Helper()
+	return "http://" + j.forward("mao-http", "8080")
+}
+
+func (j *journey) forward(service, port string) string {
+	j.t.Helper()
 	ctx, cancel := context.WithCancel(j.ctx)
 	j.t.Cleanup(cancel)
-	log, err := os.CreateTemp(j.evidence, "http-port-forward-*.log")
+	log, err := os.CreateTemp(j.evidence, service+"-port-forward-*.log")
 	must(j.t, err)
 	defer func() { _ = log.Close() }()
 	command := exec.CommandContext(ctx, "kubectl", "--context", j.context, "--namespace", j.namespace,
-		"port-forward", "--address", "127.0.0.1", "service/mao-http", ":8080")
+		"port-forward", "--address", "127.0.0.1", "service/"+service, ":"+port)
 	command.Stdout, command.Stderr = log, log
 	must(j.t, command.Start())
 	j.t.Cleanup(func() {
@@ -670,7 +695,7 @@ func (j *journey) forwardHTTP() string {
 		_ = command.Wait()
 	})
 	var endpoint string
-	j.until("HTTP Service fresh port forward", func() bool {
+	j.until(service+" port forward ready", func() bool {
 		raw, err := os.ReadFile(log.Name())
 		if err != nil {
 			return false
@@ -679,7 +704,7 @@ func (j *journey) forwardHTTP() string {
 		if len(match) != 2 {
 			return false
 		}
-		endpoint = "http://" + string(match[1])
+		endpoint = string(match[1])
 		return true
 	})
 	return endpoint
@@ -744,7 +769,6 @@ func (j *journey) verifyBadSandboxImage() {
 
 func (j *journey) rollout(operation, build string) ([]byte, error) {
 	command := exec.CommandContext(j.ctx, "../../hack/worker-rollout.sh", operation, j.context, j.namespace, build)
-	command.Env = append(os.Environ(), "MAO_TEMPORAL_CLI_ADDRESS="+os.Getenv("MAO_OPERATIONAL_TEMPORAL"))
 	return command.CombinedOutput()
 }
 

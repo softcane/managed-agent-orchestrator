@@ -14,6 +14,7 @@ import (
 )
 
 func TestCrossTaskRetiresExactStoppedWork(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	start := func(key string) (string, workflow.Member) {
 		t.Helper()
