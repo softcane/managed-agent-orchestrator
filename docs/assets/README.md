@@ -1,4 +1,12 @@
-# Task diagram
+# Task diagrams
+
+## Market brief
+
+The [animation](agent-workflow.gif) highlights the relevant YAML at each
+step. The [static diagram](agent-workflow.svg) shows the same workflow.
+Keep both diagrams in sync with the `market-brief` example in the root README.
+
+## Git task
 
 The GIF shows a single agent working on a repository. The PNG shows the
 same route without animation. In a source checkout with Python 3 and Pillow,

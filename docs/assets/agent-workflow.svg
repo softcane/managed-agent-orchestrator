@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="610" viewBox="0 0 1120 610" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="716" viewBox="0 0 1120 716" role="img" aria-labelledby="title description">
   <title id="title">Market brief · WorkflowTemplate and task execution</title>
-  <desc id="description">The market-brief custom resource requires a comparison by the researcher. Your app submits a goal over HTTP. The OpenAI coordinator delegates research through the orchestrator, then uses the Anthropic researcher's findings to write the brief. Temporal stores progress. Your app fetches the saved brief.</desc>
+  <desc id="description">The market-brief template requires a comparison. The OpenAI coordinator delegates research through the orchestrator and writes a brief from the Anthropic researcher's findings. Temporal stores progress. The app fetches the saved brief.</desc>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
       <path d="M0 0 7 3.5 0 7 1.8 3.5Z" fill="#9bb3d0"/>
@@ -9,11 +9,11 @@
       text { font-family: Arial, Helvetica, sans-serif; text-anchor: middle; fill: #f5f9ff }
       .name { font-size: 24px; font-weight: bold }
       .detail { font-size: 18px; fill: #c4d2e6 }
-      .label { font-size: 17px; fill: #e2ebf8 }
+      .label { font-size: 17px; fill: #d3e2f5 }
       .card { fill: #152840; stroke: #425976; stroke-width: 1.5 }
-      .wire { fill: none; stroke: #9bb3d0; stroke-width: 2; marker-end: url(#arrow) }
+      .wire { fill: none; stroke: #7792b0; stroke-width: 2; marker-end: url(#arrow) }
       .icon { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
-      .mono, #yaml text { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 18px }
+      .mono, #yaml text { font-family: Menlo, Consolas, 'DejaVu Sans Mono', monospace; font-size: 18px; font-variant-ligatures: none }
       #yaml text { text-anchor: start; fill: #e1eaf8 }
       .key { fill: #90cdff }
       .lead { fill: #77e7c1 }
@@ -22,77 +22,137 @@
     </style>
   </defs>
 
-  <rect width="1120" height="610" rx="18" fill="#0c182b"/>
-  <!-- The full custom resource matches the copyable YAML in README.md. -->
-  <rect class="card" x="20" y="20" width="554" height="570" rx="14"/>
+  <rect width="1120" height="716" rx="18" fill="#0c182b"/>
+  <rect class="card" x="20" y="20" width="554" height="676" rx="14"/>
   <path d="M20 74H574" stroke="#425976"/>
   <g class="icon" stroke="#90cdff" transform="translate(49 47)">
     <path d="M-6 -7L-13 0 -6 7 M6 -7L13 0 6 7 M2 -10L-2 10"/>
   </g>
   <text class="mono" x="182" y="53" style="font-weight:bold">market-brief.yaml</text>
   <text class="detail" x="497" y="53">Kubernetes</text>
-  <g id="yaml" xml:space="preserve">
+  <g id="highlight"/>
+  <g id="yaml">
     <text x="40" y="103"><tspan class="key">apiVersion:</tspan> orchestration.softcane.io/v1alpha1</text>
-    <text x="40" y="127.5"><tspan class="key">kind:</tspan> <tspan class="violet">WorkflowTemplate</tspan></text>
-    <text x="40" y="152"><tspan class="key">metadata:</tspan></text>
-    <text x="40" y="176.5">  <tspan class="key">name:</tspan> <tspan class="violet">market-brief</tspan></text>
-    <text x="40" y="201"><tspan class="key">spec:</tspan></text>
-    <text x="40" y="225.5">  <tspan class="key">timeout:</tspan> 30m</text>
-    <text x="40" y="250">  <tspan class="key">reviewRequired:</tspan> false</text>
-    <text x="40" y="274.5">  <tspan class="key">coordinator:</tspan></text>
-    <text x="40" y="299">    <tspan class="key">profileRef:</tspan> {<tspan class="key">name:</tspan> <tspan class="lead">openai-lead</tspan>}</text>
-    <text x="40" y="323.5">    <tspan class="key">instructions:</tspan> &gt;</text>
-    <text x="40" y="348">      Assign &quot;comparison&quot; to the researcher.</text>
-    <text x="40" y="372.5">      Write a brief using the saved findings.</text>
-    <text x="40" y="397">    <tspan class="key">outputKinds:</tspan> {<tspan class="key">brief:</tspan> Text}</text>
-    <text x="40" y="421.5">  <tspan class="key">roles:</tspan></text>
-    <text x="40" y="446">    - <tspan class="key">name:</tspan> researcher</text>
-    <text x="40" y="470.5">      <tspan class="key">profileRef:</tspan> {<tspan class="key">name:</tspan> <tspan class="research">claude-research</tspan>}</text>
-    <text x="40" y="495">      <tspan class="key">instructions:</tspan> Compare the two markets.</text>
-    <text x="40" y="519.5">      <tspan class="key">outputKinds:</tspan> {<tspan class="key">findings:</tspan> Text}</text>
-    <text x="40" y="544">  <tspan class="key">requiredWork:</tspan></text>
-    <text x="40" y="568.5">    - {<tspan class="key">key:</tspan> comparison, <tspan class="key">role:</tspan> researcher}</text>
+    <text x="40" y="126.8"><tspan class="key">kind:</tspan> <tspan fill="#d3b9ff">WorkflowTemplate</tspan></text>
+    <text x="40" y="150.6"><tspan class="key">metadata:</tspan></text>
+    <path d="M44 158.4v23.8" stroke="#30455e"/>
+    <text x="62" y="174.4"><tspan class="key">name:</tspan> <tspan fill="#d3b9ff">market-brief</tspan></text>
+    <text x="40" y="198.2"><tspan class="key">spec:</tspan></text>
+    <path d="M44 206v23.8" stroke="#30455e"/>
+    <text x="62" y="222"><tspan class="key">timeout:</tspan> 30m</text>
+    <path d="M44 229.8v23.8" stroke="#30455e"/>
+    <text x="62" y="245.8"><tspan class="key">reviewRequired:</tspan> false</text>
+    <path d="M44 253.6v23.8" stroke="#30455e"/>
+    <text x="62" y="269.6"><tspan class="key">coordinator:</tspan></text>
+    <path d="M44 277.4v23.8" stroke="#30455e"/>
+    <path d="M66 277.4v23.8" stroke="#30455e"/>
+    <text x="84" y="293.4"><tspan class="key">profileRef:</tspan></text>
+    <path d="M44 301.2v23.8" stroke="#30455e"/>
+    <path d="M66 301.2v23.8" stroke="#30455e"/>
+    <path d="M88 301.2v23.8" stroke="#30455e"/>
+    <text x="106" y="317.2"><tspan class="key">name:</tspan> <tspan fill="#77e7c1">openai-lead</tspan></text>
+    <path d="M44 325v23.8" stroke="#30455e"/>
+    <path d="M66 325v23.8" stroke="#30455e"/>
+    <text x="84" y="341"><tspan class="key">instructions:</tspan> &gt;</text>
+    <path d="M44 348.8v23.8" stroke="#30455e"/>
+    <path d="M66 348.8v23.8" stroke="#30455e"/>
+    <path d="M88 348.8v23.8" stroke="#30455e"/>
+    <text x="106" y="364.8">Assign &quot;comparison&quot; to the researcher.</text>
+    <path d="M44 372.6v23.8" stroke="#30455e"/>
+    <path d="M66 372.6v23.8" stroke="#30455e"/>
+    <path d="M88 372.6v23.8" stroke="#30455e"/>
+    <text x="106" y="388.6">Write a brief using the saved findings.</text>
+    <path d="M44 396.4v23.8" stroke="#30455e"/>
+    <path d="M66 396.4v23.8" stroke="#30455e"/>
+    <text x="84" y="412.4"><tspan class="key">outputKinds:</tspan></text>
+    <path d="M44 420.2v23.8" stroke="#30455e"/>
+    <path d="M66 420.2v23.8" stroke="#30455e"/>
+    <path d="M88 420.2v23.8" stroke="#30455e"/>
+    <text x="106" y="436.2"><tspan class="key">brief:</tspan> Text</text>
+    <path d="M44 444v23.8" stroke="#30455e"/>
+    <text x="62" y="460"><tspan class="key">roles:</tspan></text>
+    <path d="M44 467.8v23.8" stroke="#30455e"/>
+    <path d="M66 467.8v23.8" stroke="#30455e"/>
+    <text x="84" y="483.8">- <tspan class="key">name:</tspan> researcher</text>
+    <path d="M44 491.6v23.8" stroke="#30455e"/>
+    <path d="M66 491.6v23.8" stroke="#30455e"/>
+    <path d="M88 491.6v23.8" stroke="#30455e"/>
+    <text x="106" y="507.6"><tspan class="key">profileRef:</tspan></text>
+    <path d="M44 515.4v23.8" stroke="#30455e"/>
+    <path d="M66 515.4v23.8" stroke="#30455e"/>
+    <path d="M88 515.4v23.8" stroke="#30455e"/>
+    <path d="M110 515.4v23.8" stroke="#30455e"/>
+    <text x="128" y="531.4"><tspan class="key">name:</tspan> <tspan fill="#ffca86">claude-research</tspan></text>
+    <path d="M44 539.2v23.8" stroke="#30455e"/>
+    <path d="M66 539.2v23.8" stroke="#30455e"/>
+    <path d="M88 539.2v23.8" stroke="#30455e"/>
+    <text x="106" y="555.2"><tspan class="key">instructions:</tspan> Compare the two markets.</text>
+    <path d="M44 563v23.8" stroke="#30455e"/>
+    <path d="M66 563v23.8" stroke="#30455e"/>
+    <path d="M88 563v23.8" stroke="#30455e"/>
+    <text x="106" y="579"><tspan class="key">outputKinds:</tspan></text>
+    <path d="M44 586.8v23.8" stroke="#30455e"/>
+    <path d="M66 586.8v23.8" stroke="#30455e"/>
+    <path d="M88 586.8v23.8" stroke="#30455e"/>
+    <path d="M110 586.8v23.8" stroke="#30455e"/>
+    <text x="128" y="602.8"><tspan class="key">findings:</tspan> Text</text>
+    <path d="M44 610.6v23.8" stroke="#30455e"/>
+    <text x="62" y="626.6"><tspan class="key">requiredWork:</tspan></text>
+    <path d="M44 634.4v23.8" stroke="#30455e"/>
+    <path d="M66 634.4v23.8" stroke="#30455e"/>
+    <text x="84" y="650.4">- <tspan class="key">key:</tspan> comparison</text>
+    <path d="M44 658.2v23.8" stroke="#30455e"/>
+    <path d="M66 658.2v23.8" stroke="#30455e"/>
+    <path d="M88 658.2v23.8" stroke="#30455e"/>
+    <text x="106" y="674.2"><tspan class="key">role:</tspan> researcher</text>
   </g>
-  <path class="wire" d="M575 273H617"/>
 
-  <!-- Runtime. Delegation and result handoffs go through the service. -->
-  <rect class="card" x="620" y="20" width="480" height="100" rx="14"/>
-  <g class="icon" stroke="#90cdff" transform="translate(675 70)">
+  <g id="caption">
+    <text class="name" x="860" y="53">From goal to market brief</text>
+    <text class="detail" x="860" y="87">One task · Two managed agents</text>
+    <path d="M620 116H1100" stroke="#425976" stroke-width="2"/>
+  </g>
+
+  <rect id="app" class="card" x="620" y="142" width="480" height="94" rx="14"/>
+  <g class="icon" stroke="#90cdff" transform="translate(671 189)">
     <rect x="-20" y="-15" width="40" height="30" rx="4"/>
     <path d="M-20 -6H20 M-11 0l5 4-5 4 M0 8h9"/>
   </g>
-  <text class="name" x="877" y="61">Your app</text>
-  <text class="detail" x="877" y="92">Submit a market-brief task over HTTP</text>
-  <path class="wire" d="M655 121V195"/>
-  <text class="label" x="756" y="164">Workflow + goal</text>
-  <path class="wire" d="M1065 197V123"/>
-  <text class="label" x="976" y="164">Fetch brief</text>
-
-  <rect x="620" y="198" width="480" height="150" rx="15" fill="#26294a" stroke="#b09ce9" stroke-width="2"/>
-  <text class="name" x="860" y="239">Orchestrator</text>
-  <text class="detail" x="860" y="270">Manages sessions and saves results</text>
-  <rect x="700" y="289" width="320" height="40" rx="20" fill="#141f38"/>
-  <g class="icon" stroke="#d3b9ff" transform="translate(729 309)">
+  <text class="name" x="880" y="180">Your app</text>
+  <text class="detail" x="880" y="211">Bicycle markets in Sweden and Germany</text>
+  <path class="wire" d="M575 377H617"/>
+  <rect id="service" x="620" y="308" width="480" height="138" rx="15" fill="#26294a" stroke="#b09ce9" stroke-width="2"/>
+  <text class="name" x="860" y="345">Orchestrator</text>
+  <text class="detail" x="860" y="375">Manages sessions and saves results</text>
+  <rect x="700" y="390" width="320" height="40" rx="20" fill="#141f38"/>
+  <g class="icon" stroke="#d3b9ff" transform="translate(729 410)">
     <circle r="10"/><path d="M0 -5V0L5 3"/>
   </g>
-  <text class="detail violet" x="878" y="315">Temporal stores task history</text>
+  <text class="detail violet" x="878" y="416">Temporal stores task history</text>
 
-  <path class="wire" d="M650 350V456"/>
-  <path class="wire" d="M814 458V352"/>
-  <text class="label" x="732" y="390">Start session</text>
-  <text class="label" x="732" y="427">Delegate</text>
-  <path class="wire" d="M906 350V456"/>
-  <path class="wire" d="M1070 458V352"/>
-  <text class="label" x="988" y="390">Assign work</text>
-  <text class="label" x="988" y="427">Save findings</text>
+  <rect id="lead" class="card" x="620" y="555" width="226" height="141" rx="14"/>
+  <text class="detail lead" x="733" y="594" style="font-weight:bold">OpenAI</text>
+  <text class="name" x="733" y="634">Coordinator</text>
+  <text class="mono lead" x="733" y="669">openai-lead</text>
+  <rect id="research" class="card" x="874" y="555" width="226" height="141" rx="14"/>
+  <text class="detail research" x="987" y="594" style="font-weight:bold">Anthropic</text>
+  <text class="name" x="987" y="634">Researcher</text>
+  <text class="mono research" x="987" y="669">claude-research</text>
 
-  <rect class="card" x="620" y="459" width="226" height="131" rx="14"/>
-  <text class="detail lead" x="733" y="495" style="font-weight:bold">OpenAI</text>
-  <text class="name" x="733" y="533">Coordinator</text>
-  <text class="mono lead" x="733" y="565">openai-lead</text>
-
-  <rect class="card" x="874" y="459" width="226" height="131" rx="14"/>
-  <text class="detail research" x="987" y="495" style="font-weight:bold">Anthropic</text>
-  <text class="name" x="987" y="533">Researcher</text>
-  <text class="mono research" x="987" y="565">claude-research</text>
+  <g class="wire">
+    <line id="submit" x1="655" x2="655" y1="238" y2="305"/>
+    <line id="fetch" x1="1065" x2="1065" y1="306" y2="239"/>
+    <line id="start" x1="646" x2="646" y1="448" y2="552"/>
+    <line id="delegate" x1="820" x2="820" y1="553" y2="449"/>
+    <line id="assign" x1="900" x2="900" y1="448" y2="552"/>
+    <line id="return" x1="1074" x2="1074" y1="553" y2="449"/>
+  </g>
+  <g class="label">
+    <text id="submit-label" x="755" y="278">Submit goal</text>
+    <text id="fetch-label" x="975" y="278">Fetch brief</text>
+    <text id="start-label" x="733" y="488">Start session</text>
+    <text id="delegate-label" x="733" y="524">Delegate</text>
+    <text id="assign-label" x="987" y="488">Assign work</text>
+    <text id="return-label" x="987" y="524">Save findings</text>
+  </g>
 </svg>

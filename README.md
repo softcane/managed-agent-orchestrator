@@ -14,7 +14,9 @@ Suppose your app needs a brief comparing two markets. An OpenAI coordinator
 delegates the comparison to an Anthropic researcher, then uses the saved
 findings to write the brief. Your app retrieves it over HTTP. Git is optional.
 
-![The market-brief WorkflowTemplate and its execution. The orchestrator connects the OpenAI coordinator and Anthropic researcher, records progress in Temporal and returns the brief to your app.](docs/assets/agent-workflow.svg)
+![The market-brief WorkflowTemplate in action. An OpenAI coordinator delegates to an Anthropic researcher, reads the saved findings and returns a brief through the orchestrator.](docs/assets/agent-workflow.gif)
+
+[View the static diagram](docs/assets/agent-workflow.svg)
 
 ### Example WorkflowTemplate
 
@@ -32,18 +34,23 @@ spec:
   timeout: 30m
   reviewRequired: false
   coordinator:
-    profileRef: {name: openai-lead}
+    profileRef:
+      name: openai-lead
     instructions: >
       Assign "comparison" to the researcher.
       Write a brief using the saved findings.
-    outputKinds: {brief: Text}
+    outputKinds:
+      brief: Text
   roles:
     - name: researcher
-      profileRef: {name: claude-research}
+      profileRef:
+        name: claude-research
       instructions: Compare the two markets.
-      outputKinds: {findings: Text}
+      outputKinds:
+        findings: Text
   requiredWork:
-    - {key: comparison, role: researcher}
+    - key: comparison
+      role: researcher
 ```
 
 Applying the template defines the team. To start a task, send this request
