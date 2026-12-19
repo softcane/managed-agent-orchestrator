@@ -12,10 +12,12 @@ records. Raw run logs and experiment results are not release assets.
 - A draft GitHub prerelease with source identity and immutable image receipts.
 
 CI and publishing are separate. [CI](../.github/workflows/ci.yml) runs on pull
-requests and `main` with read-only repository permissions. It checks Go,
-generated API files, workflow syntax, vulnerabilities, Temporal recovery, deployed
-lifecycle/storage behavior, chart contracts, packaging and a real Helm installation
-journey. Provider calls in CI are simulated; no provider credentials are needed.
+requests and `main` with read-only repository permissions. Pushes to `main`
+that change only the root README or GIF and PNG files in `docs/assets/`
+skip the repeat run. Pull requests, manual runs and releases keep the full checks.
+CI checks Go, generated API files, workflow syntax, vulnerabilities, Temporal
+recovery, task lifecycle, storage and packaging. It installs and upgrades the
+validated Helm package in Kind. CI uses simulated providers without credentials.
 Native amd64 and arm64 jobs also build and smoke-test the worker and service images.
 Disposable GitHub-hosted Linux jobs remove unused Android, .NET and Haskell SDKs
 to leave room for Go builds and Kind image exports. The cleanup helper refuses

@@ -5,13 +5,11 @@ CONTROLLER_GEN_VERSION := v0.22.0
 TOOLS_DIR := $(CURDIR)/bin
 CONTROLLER_GEN := $(TOOLS_DIR)/controller-gen-$(CONTROLLER_GEN_VERSION)
 
-.PHONY: build fmt vet test test-docs test-chart test-chart-install lint test-integration test-api test-e2e test-durable test-operational worker-images test-images image generate install-lint build-chart-package
+.PHONY: build fmt vet test test-chart test-chart-install lint test-integration test-api test-e2e test-operational worker-images test-images image generate install-lint build-chart-package
 
 build:
 	$(GO) build -trimpath -o bin/orchestrator ./cmd/orchestrator
 	$(GO) build -trimpath -o bin/mao-workspace ./cmd/mao-workspace
-
-test-durable: test-integration
 
 fmt:
 	$(GOLANGCI_LINT) fmt ./...
@@ -19,11 +17,9 @@ fmt:
 vet:
 	$(GO) vet ./...
 
-test: test-docs
-	USE_EXISTING_CLUSTER=false KUBEBUILDER_ASSETS= $(GO) test -race ./...
-
-test-docs:
+test:
 	python3 -B -m unittest discover -s hack -p 'test_*.py'
+	USE_EXISTING_CLUSTER=false KUBEBUILDER_ASSETS= $(GO) test -race ./...
 
 test-chart:
 	helm lint charts/managed-agent-orchestrator -f test/chartjourney/values.yaml
@@ -43,7 +39,7 @@ test-integration:
 	./hack/test-integration.sh
 
 test-e2e:
-	./hack/test-durable-workspace.sh
+	./hack/test-operational.sh --workspace-only
 
 test-operational:
 	./hack/test-operational.sh

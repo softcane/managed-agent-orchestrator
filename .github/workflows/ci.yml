@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - 'docs/assets/*.gif'
+      - 'docs/assets/*.png'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -51,28 +55,32 @@ jobs:
           actionlint
       - name: Run the disposable Temporal journey
         run: make test-integration
-      - name: Run deployed lifecycle and PVC failure tests
-        env:
-          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
-        run: make test-operational
       - name: Validate chart and release packaging
         run: |
           make test-chart
-          hack/package-release.sh "0.0.0-ci.${GITHUB_SHA:0:12}" "$RUNNER_TEMP/release-files"
+          version="0.0.0-ci.${GITHUB_SHA:0:12}"
+          hack/package-release.sh "$version" "$RUNNER_TEMP/release-files"
           python3 hack/check-release.py "$RUNNER_TEMP/release-files"
+          echo "MAO_CHART_PACKAGE=$RUNNER_TEMP/release-files/managed-agent-orchestrator-$version.tgz" >> "$GITHUB_ENV"
+      - name: Run deployed lifecycle and PVC failure tests
+        id: operational
+        env:
+          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
+        run: make test-operational
       - name: Install and upgrade the packaged chart in Kind
+        id: chart
         env:
           MAO_CHART_EVIDENCE: ${{ runner.temp }}/mao-chart-evidence
         run: make test-chart-install
       - name: Retain simulated chart evidence
-        if: always()
+        if: always() && steps.chart.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: chart-install-evidence
           path: ${{ runner.temp }}/mao-chart-evidence
           retention-days: 7
       - name: Retain simulated operational evidence
-        if: always()
+        if: always() && steps.operational.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: operational-pvc-evidence

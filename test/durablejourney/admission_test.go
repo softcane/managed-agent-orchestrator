@@ -70,6 +70,7 @@ func (admissionOnlyRuntime) Verify(_ context.Context, binding task.Binding) (tas
 }
 
 func TestTemplatesRemainSeparateAndFrozenAfterCatalogEdits(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.workers.Stop()
 	f.workers = nil

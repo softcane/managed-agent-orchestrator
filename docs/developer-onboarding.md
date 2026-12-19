@@ -8,9 +8,13 @@ operating and changing the service.
 
 - [Understand the project](#understand-the-project)
 - [Local development](#local-development)
+  - [Run the local demo](#run-the-local-demo)
+  - [Run your first task on Kubernetes](first-task.md)
 - [Set up an installation](#set-up-an-installation)
 - [Submit and follow a task](#submit-and-follow-a-task)
 - [How agents work together](#how-agents-work-together)
+  - [Workflow example](#workflow-example)
+  - [What happens if the branch moves after review?](#what-happens-if-the-branch-moves-after-review)
 - [Storage, recovery and cleanup](#storage-recovery-and-cleanup)
 - [Find your way through the code](#find-your-way-through-the-code)
 - [Make a change](#make-a-change)
@@ -126,6 +130,47 @@ The scripts under [hack](../hack) check their prerequisites. Kind is Kubernetes
 running inside Docker on your machine. The disposable journeys create and remove
 their own infrastructure; they are not the installation you use for later tasks.
 These checks do not start paid model work.
+
+### Run the local demo
+
+In this simulation, an OpenAI coordinator delegates a fix across two Git
+repositories to an Anthropic worker. The worker asks a question. The test
+restarts the API and workers while the question is open, then answers it
+and follows the fix through testing and review.
+
+This [integration test](../test/durablejourney/journey_test.go) uses real Git and
+Temporal with simulated provider APIs and workspaces. It runs without Kubernetes.
+
+If you already ran the README demo, set `evidence` to the directory printed
+after `Evidence:`. Otherwise, start a new run from the repository root.
+
+```sh
+evidence=$(mktemp -d)
+TEMPORAL_EVIDENCE_DIR="$evidence" make test-integration
+```
+
+Use jq to inspect the saved result.
+
+```sh
+jq '{state: .task.state, restarted: .worker_api_store_restart, repos: (.pushed_commits | keys)}' \
+  "$evidence/durable-http-journey.json"
+jq '.pushed_commits' "$evidence/durable-http-journey.json"
+```
+
+A successful run produces this summary followed by the full Git refs and
+commit IDs for both repositories.
+
+```json
+{
+  "state": "completed",
+  "restarted": true,
+  "repos": ["calculator", "formatter"]
+}
+```
+
+For a deployed test with real Agent Sandbox workspaces, follow
+[Run your first task on Kubernetes](first-task.md). Start with simulated
+providers or use the optional live OpenAI walkthrough.
 
 ## Set up an installation
 
@@ -413,13 +458,35 @@ They fetch each other's commits when sharing changes.
 A member can save an implementation with `complete_task: false`. Only the
 coordinator can finish the whole task with `complete_task: true`. Completion
 checks the workflow's required work, result dependencies and outstanding
-responses. When review is required, a different member must approve the exact
-set of delivered repository commits.
+responses.
 
-The service checks the reviewer's clean checkout and exact commit. The reviewer
-runs its own tests; a supplied test report is labeled `agent_reported`. The orchestrator does
-not turn that report into an independently executed test result. Git hosting CI
-and caller-side acceptance checks provide additional verification.
+### Workflow example
+
+A coordinator pushes a fix. A reviewer fetches the candidate in a separate
+Sandbox and records a decision. See the [workflow configuration](../test/operationaljourney/catalog.yaml)
+and the [test that rejects a review of the wrong commit](../test/operationaljourney/repository_test.go).
+
+![WorkflowTemplate with a coordinator and reviewer, from task submission through Git review, saved results and cleanup.](assets/task-flow-new.gif)
+
+### What happens if the branch moves after review?
+
+A reviewer approves commit `A`. The author pushes commit `B` to the same branch.
+With [`reviewRequired: true`](durable-running.md#review-and-deliver-a-result),
+**commit `B` needs a new approval** before the coordinator can deliver it.
+
+- A different workflow member must review the candidate from a clean checkout at the exact commits.
+- For a change across multiple repositories, one approval must cover the whole set of commits.
+- The service checks that each reported commit is reachable from its Git ref.
+
+Agent test reports are labeled `agent_reported`. Run your own CI on the
+delivered commits before merging.
+
+Try the [review checks](../internal/coordination/delivery_test.go) from a source
+checkout with Go. They need no cluster or provider account.
+
+```sh
+go test -v ./internal/coordination -run 'ReviewAndFinalDelivery|CombinedCommitSet'
+```
 
 ## Storage, recovery and cleanup
 

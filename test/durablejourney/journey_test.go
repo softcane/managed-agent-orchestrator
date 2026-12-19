@@ -29,6 +29,7 @@ import (
 // native HTTP adapters, and deliberately scripted provider simulators. It proves
 // Git migration/recovery contracts and simulated provider sequencing.
 func TestDurableHTTPJourney(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	submit := f.repositorySubmission()
 	original := f.taskRequest(http.MethodPost, "", "submission", submit, http.StatusAccepted)
@@ -411,6 +412,7 @@ func success(name, content string, references ...string) map[string]any {
 // admission but before its first Activity needs no nonexistent Git checkout or
 // replacement session to resume.
 func TestDurableHTTPJourneyPauseBeforeFirstWorker(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.workers.Stop()
 	f.workers = nil

@@ -31,7 +31,7 @@ import (
 func TestRealWorkspaceRecovery(t *testing.T) {
 	kubeconfig, image := os.Getenv("MAO_WORKSPACE_KUBECONFIG"), os.Getenv("MAO_WORKSPACE_TEST_IMAGE")
 	if kubeconfig == "" || image == "" {
-		t.Skip("run hack/test-durable-workspace.sh")
+		t.Skip("run make test-e2e")
 	}
 	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
@@ -148,10 +148,10 @@ func TestRealWorkspaceRecovery(t *testing.T) {
 	}
 	sha, err := runWorkspaceKubectl(ctx, kubeconfig, record, "/bin/sh", "-ec",
 		`cd /workspace/repos/calculator
-printf '42\n' > value.txt
-git add value.txt
+printf '5\n' > answer.txt
+git add answer.txt
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm repair
-/bin/sh check.sh
+/bin/sh check.sh >/dev/null
 git push -q origin "HEAD:$1"
 git rev-parse HEAD`, "push-repair", ref)
 	if err != nil {

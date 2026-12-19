@@ -30,7 +30,7 @@ paths = ['LICENSE', 'third_party/README.md', 'docs/image-licenses.md', 'go.mod',
          'config/first-task/render.sh', 'config/first-task/task.json',
          'config/dependencies', 'config/rbac', 'config/install.yaml', 'config/deploy',
          'docs/helm-installation.md', 'docs/deployment.md', 'docs/releasing.md',
-         'docs/developer-onboarding.md', 'docs/assets',
+         'docs/developer-onboarding.md', 'docs/first-task.md', 'docs/assets',
          'docs/running.md', 'docs/http-api.md', 'docs/durable-running.md',
          'config/workspace/README.md',
          'hack/install-controllers.sh', 'hack/deploy.sh', 'hack/preflight.sh',
@@ -56,8 +56,7 @@ archive = output / f'managed-agent-orchestrator-{version}-install.tar.gz'
 with tarfile.open(archive, 'w:gz') as tar:
     readme = ("# Installation bundle\n\nStart with [Helm installation](docs/helm-installation.md). "
               "Use the matching chart .tgz shipped alongside this archive, or its published OCI version.\n\n"
-              "The [first task walkthrough](https://github.com/softcane/managed-agent-orchestrator/blob/"
-              f"{source}/README.md#run-your-first-task) uses the files in [config/first-task](config/first-task).\n\n"
+              "The [first task walkthrough](docs/first-task.md) uses the files in [config/first-task](config/first-task).\n\n"
               "This is not a source checkout. For development, local image builds and full source references, "
               "clone https://github.com/softcane/managed-agent-orchestrator at the commit in SOURCE.txt "
               "shipped with this bundle. Build and test commands also require that source checkout.\n").encode()
