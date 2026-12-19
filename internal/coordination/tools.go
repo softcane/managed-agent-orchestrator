@@ -180,17 +180,17 @@ func (t *Tools) HandleTool(ctx context.Context, ns, id, memberID string, attempt
 		}
 		switch input.Kind {
 		case "plans":
-			value = evidencePage(d.Plans, input.Offset, input.Limit)
+			value, err = boundedEvidencePage(d.Plans, input.Offset, input.Limit)
 		case "questions":
-			value = evidencePage(d.Questions, input.Offset, input.Limit)
+			value, err = boundedEvidencePage(d.Questions, input.Offset, input.Limit)
 		case "reviews":
 			reviews := slices.Clone(d.Reviews)
 			for i := range reviews {
 				reviews[i].RequestDigest = ""
 			}
-			value = boundedEvidencePage(reviews, input.Offset, input.Limit)
+			value, err = boundedEvidencePage(reviews, input.Offset, input.Limit)
 		case "results":
-			value = evidencePage(r.Results, input.Offset, input.Limit)
+			value, err = boundedEvidencePage(r.Results, input.Offset, input.Limit)
 		default:
 			return "", task.ErrInvalid
 		}
@@ -212,32 +212,34 @@ type page[T any] struct {
 	NextOffset int `json:"next_offset"`
 }
 
-func evidencePage[T any](items []T, offset, limit int) page[T] {
-	if offset > len(items) {
-		offset = len(items)
-	}
-	end := min(offset+limit, len(items))
-	next := -1
-	if end < len(items) {
-		next = end
-	}
-	return page[T]{Items: items[offset:end], NextOffset: next}
-}
-
-func boundedEvidencePage[T any](items []T, offset, limit int) page[T] {
-	result := evidencePage(items, offset, limit)
+// Count the encoded items, commas and the actual cursor in the JSON envelope.
+// Always return the first item, even if a single stored record exceeds the budget.
+func boundedEvidencePage[T any](items []T, offset, limit int) (page[T], error) {
 	const maxPageBytes = 256 << 10
+	offset = min(offset, len(items))
+	result := page[T]{Items: items[offset:offset], NextOffset: -1}
 	size := 0
-	for i, item := range result.Items {
-		raw, _ := json.Marshal(item)
+	for i, item := range items[offset:min(offset+limit, len(items))] {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return page[T]{}, task.ErrUnavailable
+		}
+		end := offset + i + 1
+		next := end
+		if end == len(items) {
+			next = -1
+		}
+		envelope, err := json.Marshal(page[T]{Items: []T{}, NextOffset: next})
+		if err != nil {
+			return page[T]{}, task.ErrUnavailable
+		}
 		size += len(raw)
-		if size > maxPageBytes && i > 0 {
-			result.Items = result.Items[:i]
-			result.NextOffset = offset + i
+		if i > 0 && size+i+len(envelope) > maxPageBytes {
 			break
 		}
+		result = page[T]{Items: items[offset:end], NextOffset: next}
 	}
-	return result
+	return result, nil
 }
 
 func (t *Tools) execution(ctx context.Context, r workflow.Record, memberID string, attempt int64) (task.Record, error) {

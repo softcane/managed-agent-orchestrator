@@ -27,6 +27,18 @@ type Git struct {
 
 // Run executes bounded Git operations without exposing subprocess diagnostics.
 func (g Git) Run(ctx context.Context, limit int, arguments ...string) ([]byte, error) {
+	output := boundedBuffer{limit: limit}
+	err := g.run(ctx, &output, arguments...)
+	if output.overflow {
+		return nil, task.ErrCapacity
+	}
+	if err != nil {
+		return nil, err
+	}
+	return output.buffer.Bytes(), nil
+}
+
+func (g Git) run(ctx context.Context, output io.Writer, arguments ...string) error {
 	args := []string{
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
@@ -63,24 +75,20 @@ func (g Git) Run(ctx context.Context, limit int, arguments ...string) ([]byte, e
 			"GIT_CONFIG_VALUE_0="+g.authHeader,
 		)
 	}
-	output := boundedBuffer{limit: limit}
-	cmd.Stdout, cmd.Stderr = &output, io.Discard
+	cmd.Stdout, cmd.Stderr = output, io.Discard
 	err := cmd.Run()
 	if err != nil && cmd.Process != nil {
 		// If Git exited before the context expired, a child can still own an
 		// output pipe until WaitDelay. Stop the remaining process group then.
 		_ = cmd.Cancel()
 	}
-	if output.overflow {
-		return nil, task.ErrCapacity
-	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
-		return nil, task.ErrUnavailable
+		return task.ErrUnavailable
 	}
-	return output.buffer.Bytes(), nil
+	return nil
 }
 
 // RemoteGit configures an isolated client for one validated Git source.

@@ -68,3 +68,45 @@ func TestWorkspaceInitProjectsOnlyAssignedGitCredentialKeys(t *testing.T) {
 		t.Fatalf("missing shared workspace storage accepted: %v", err)
 	}
 }
+
+func TestRepositoryInitMountPaths(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		dynamicMount string
+		noCheckout   bool
+		wantInvalid  bool
+	}{
+		{name: "workspace", dynamicMount: "workspace", wantInvalid: true},
+		{name: "other volume", dynamicMount: "cache", wantInvalid: true},
+		{name: "fixed paths"},
+		{name: "connector only", dynamicMount: "workspace", noCheckout: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := testRecord()
+			r.Workflow.Repositories = nil
+			if !tt.noCheckout {
+				r.Workflow.Repositories = map[string]task.RepositoryCheckout{"app": {BaseRef: "main"}}
+			}
+			var mounts []any
+			for _, name := range []string{"workspace", "cache"} {
+				mount := map[string]any{"name": name, "mountPath": "/" + name}
+				if name == tt.dynamicMount {
+					mount["subPathExpr"] = "$(SLOT)"
+				} else {
+					mount["subPath"] = "fixed"
+				}
+				mounts = append(mounts, mount)
+			}
+			pod := map[string]any{}
+			connector := map[string]any{"workingDir": "/workspace", "volumeMounts": mounts, "env": []any{envValue("SLOT", "one")}}
+			err := configureWorkspaceInit(r, pod, connector, "work")
+			if tt.wantInvalid {
+				if !errors.Is(err, task.ErrInvalid) || pod["initContainers"] != nil {
+					t.Fatalf("expected rejection before creating init container, got %v", err)
+				}
+			} else if err != nil || (pod["initContainers"] != nil) == tt.noCheckout {
+				t.Fatalf("unexpected init configuration, err=%v", err)
+			}
+		})
+	}
+}

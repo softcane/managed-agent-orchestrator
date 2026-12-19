@@ -42,6 +42,10 @@ SandboxTemplate must supply a writable workspace volume shared by the init
 container and connector. It may be ephemeral or a dedicated PVC.
 The checkout has a normal Git `origin`.
 
+For repository checkouts, omit `subPathExpr` on all connector mounts. The init
+container shares those mounts and has a separate environment, so it cannot
+reliably expand the same variables.
+
 A writable checkout uses the branch `tasks/<task-id>/<member-id>`. Run regular
 shell commands to edit and test code. Configure Git identity if needed, commit
 your changes and push the branch:
@@ -118,10 +122,14 @@ After inspecting the code and running the checks, the reviewer calls
 The service checks the reviewer's worktrees for clean Git status and exact
 candidate commits. Reports on `workflow_result` and `workflow_review` are
 optional, limited to 8,192 bytes each and marked as `agent_reported` when supplied.
-Use `workflow_evidence` with `kind: "reviews"` to read saved decisions. Agents execute their own
-tests in the terminal and report the commands and outcomes. Run tests against a
-fresh checkout when local ignored files or installed dependencies might affect
-the outcome. The task deadline still applies.
+Use `workflow_evidence` with `kind: "reviews"` to read saved decisions. The tool
+limits each JSON page to 256 KiB for plans, questions, reviews and result
+summaries. A larger saved item appears alone. Continue with `next_offset`
+until it returns `-1`.
+
+Agents run their own tests in the terminal and report the commands and
+outcomes. Run tests against a fresh checkout when local ignored files or
+installed dependencies might affect the outcome. The task deadline still applies.
 
 For a correction, save a new result and ask for review of that result. The
 coordinator finishes with `workflow_result`, setting `complete_task: true` and

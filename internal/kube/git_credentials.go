@@ -89,6 +89,10 @@ func validateGitWorkspaceMounts(mounts, volumes []any, directory string) error {
 	workspace := false
 	for _, raw := range mounts {
 		mount, _ := raw.(map[string]any)
+		// Bootstrap shares mounts but has its own minimal environment.
+		if expr, _ := mount["subPathExpr"].(string); expr != "" {
+			return fmt.Errorf("%w: Git workspace init cannot expand subPathExpr", task.ErrInvalid)
+		}
 		name, _ := mount["name"].(string)
 		mountPath, _ := mount["mountPath"].(string)
 		cleaned := path.Clean(mountPath)

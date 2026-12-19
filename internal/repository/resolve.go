@@ -2,6 +2,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"net/url"
 	"os"
@@ -150,18 +151,54 @@ func (r *Resolver) VerifyCommit(ctx context.Context, namespace string, snapshot 
 	})
 }
 
+// ls-remote matches suffixes even for fully qualified names. Stream the
+// listing and keep at most one line and one ID, regardless of the ref count.
+// An exact match is required for delivery and for fully qualified inputs.
+type refAdvertisement struct {
+	exact string
+	id    string
+	line  [2048]byte
+	used  int
+}
+
+func (a *refAdvertisement) Write(data []byte) (int, error) {
+	n := len(data)
+	for len(data) > 0 && a.id == "" {
+		part, rest, complete := bytes.Cut(data, []byte{'\n'})
+		a.used += copy(a.line[a.used:], part)
+		if !complete {
+			break
+		}
+		// A full buffer cannot be a matching ref (at most 256 bytes plus
+		// its object ID). Discard the whole line, including split writes.
+		if a.used < len(a.line) {
+			id, name, ok := bytes.Cut(a.line[:a.used], []byte{'\t'})
+			if ok && (a.exact == "" || string(name) == a.exact) && task.IsGitCommit(string(id)) {
+				a.id = string(id)
+			}
+		}
+		a.used = 0
+		data = rest
+	}
+	return n, nil
+}
+
 func advertisedRef(ctx context.Context, git Git, source, ref string) (string, error) {
-	out, err := git.Run(ctx, 2048, "ls-remote", "--", source, ref)
-	if err != nil {
+	output := refAdvertisement{exact: ref}
+	args := []string{"ls-remote", "--", source, ref}
+	if ref != "HEAD" && !strings.HasPrefix(ref, "refs/") {
+		// For short names any advertised ID establishes the object format.
+		// The subsequent fetch resolves the requested name and pins FETCH_HEAD.
+		output.exact = ""
+		args = append(args, "HEAD")
+	}
+	if err := git.run(ctx, &output, args...); err != nil {
 		return "", err
 	}
-	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		object, name, ok := strings.Cut(line, "\t")
-		if ok && name == ref && task.IsGitCommit(object) {
-			return object, nil
-		}
+	if output.id == "" {
+		return "", task.ErrNotFound
 	}
-	return "", task.ErrNotFound
+	return output.id, nil
 }
 
 func (r *Resolver) withRemote(ctx context.Context, namespace string, snapshot task.RepositorySnapshot, work func(Git, string) error) error {
@@ -194,11 +231,11 @@ func (r *Resolver) withRemote(ctx context.Context, namespace string, snapshot ta
 		if task.IsGitCommit(snapshot.RequestedRef) {
 			objectID = snapshot.RequestedRef
 		} else {
-			refs, err := git.Run(ctx, 4096, "ls-remote", "--", source, snapshot.RequestedRef, "HEAD")
+			var err error
+			objectID, err = advertisedRef(ctx, git, source, snapshot.RequestedRef)
 			if err != nil {
 				return err
 			}
-			objectID, _, _ = strings.Cut(string(refs), "\t")
 		}
 	}
 	if len(objectID) == 64 {
