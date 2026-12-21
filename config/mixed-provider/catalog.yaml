@@ -1,0 +1,56 @@
+# Use render.sh to supply native IDs and add both SandboxTemplates.
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: openai-lead}
+spec:
+  provider: OpenAI
+  source: {id: REPLACE_OPENAI_AGENT_ID}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: openai-lead}
+spec:
+  provider: OpenAI
+  source: {selfHosted: true}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: openai-lead}
+spec:
+  agentRef: {name: openai-lead}
+  environmentRef: {name: openai-lead}
+  account: openai-lead
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: openai-lead}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: openai-executor, key: key}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Agent
+metadata: {name: claude-research}
+spec:
+  provider: Anthropic
+  source: {id: REPLACE_ANTHROPIC_AGENT_ID}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: claude-research}
+spec:
+  provider: Anthropic
+  source: {id: REPLACE_ANTHROPIC_ENVIRONMENT_ID}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: claude-research}
+spec:
+  agentRef: {name: claude-research}
+  environmentRef: {name: claude-research}
+  account: claude-research
+  mode: SelfHosted
+  sandbox:
+    templateRef: {name: claude-research}
+    containerName: worker
+    workingDirectory: /workspace
+    credentialRef: {name: claude-environment, key: key}

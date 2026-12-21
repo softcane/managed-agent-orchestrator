@@ -18,9 +18,18 @@ findings to write the brief. Your app retrieves it over HTTP. Git is optional.
 
 [View the static diagram](docs/assets/agent-workflow.svg)
 
-### Example WorkflowTemplate
+### Verified with OpenAI and Claude
 
-This Kubernetes custom resource (CR) uses two existing
+In a [Git version of this example](docs/mixed-provider-quickstart.md), Claude
+read a CSV of fictional bicycle sales and pushed a report. OpenAI checked out
+the exact commit in a separate Kubernetes Sandbox, ran the test and approved it.
+Both saved results survived an orchestrator restart.
+
+[Workflow YAML](config/mixed-provider/workflow.yaml) · [Task request](config/mixed-provider/task.json)
+
+### Example WorkflowTemplate without Git
+
+This example uses two existing
 [Profiles](docs/developer-onboarding.md#4-configure-the-catalog) in the same
 namespace. Replace `openai-lead` and `claude-research` with your Profile names.
 Each Profile selects an agent, account and environment.
@@ -69,39 +78,23 @@ sessions, routes messages, saves results and cleans up task resources.
 
 ## What you can control
 
-- **Delegation.** Use `dependsOn` to require a successful result from each
-  prerequisite role before assigning work. The coordinator or an authorized
-  team member decides when to delegate.
-- **Completion.** Use `requiredWork` to name mandatory assignments. In the
-  example, the coordinator must cite the researcher’s successful result for
-  `comparison` before it can report success.
-- **Human input.** Answer questions, pause, resume or cancel through the
-  [HTTP API](docs/http-api.md). Temporal preserves task progress and open
-  questions across service restarts.
-- **Workspaces.** Run commands in a provider-hosted environment or your own
-  Kubernetes Sandbox. Each assignment that checks out a repository requires
-  its own Sandbox.
-- **Git review.** Set `reviewRequired: true` to require another
-  member’s approval of the [exact commits](docs/durable-running.md#review-and-deliver-a-result)
-  across repositories. Run your own checks before merging.
+Use `requiredWork` to require saved findings and `dependsOn` to order assignments.
+For Git tasks, [require independent review](docs/durable-running.md#review-and-deliver-a-result)
+of the exact commits. Your app can [answer questions, pause, resume or cancel](docs/http-api.md).
 
 ## Run your first task
 
-Try a two-repository fix with real Git and Temporal. The demo restarts the
-service while a question is open, answers it and checks the reviewed commits.
-It simulates providers and workspaces, so you need no provider credentials
-or Kubernetes cluster.
+| Try | Start here | Provider keys |
+| --- | --- | --- |
+| Local demo with real Git and Temporal | `make test-integration` | None |
+| Kubernetes Sandboxes with simulated agents | [`make test-operational`](docs/first-task.md#try-it-with-simulated-providers) | None |
+| One live OpenAI agent | [First task on Kubernetes](docs/first-task.md#run-with-a-live-openai-agent) | OpenAI |
+| Two live agents with Git review | [Mixed-provider quickstart](docs/mixed-provider-quickstart.md) | OpenAI and Anthropic |
 
-You'll need [Go](go.mod), a C compiler, Make, Git, Python 3 and the Temporal
-CLI. Run the demo from the repository root.
-
-```sh
-make test-integration
-```
-
-Look for `PASS` and the printed evidence directory.
-[Inspect the saved commits](docs/developer-onboarding.md#run-the-local-demo)
-or [run the service on Kubernetes](docs/first-task.md).
+For the local demo, install [Go](go.mod), a C compiler, Make, Git, Python 3
+and the Temporal CLI. Run `make test-integration` from the repository root.
+It simulates agents and workspaces. Look for `PASS` and
+[inspect the saved commits](docs/developer-onboarding.md#run-the-local-demo).
 
 [Watch a Git task](docs/assets/task-flow.gif) · [Static diagram](docs/assets/task-flow.png) · [Watch a workflow with a reviewer](docs/developer-onboarding.md#workflow-example)
 

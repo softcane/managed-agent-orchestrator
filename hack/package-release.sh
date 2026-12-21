@@ -28,6 +28,11 @@ version = sys.argv[3]
 paths = ['LICENSE', 'third_party/README.md', 'docs/image-licenses.md', 'go.mod', 'api/openapi.yaml', 'config/crd/bases',
          'config/first-task/catalog.yaml', 'config/first-task/providers.json',
          'config/first-task/render.sh', 'config/first-task/task.json',
+         'docs/mixed-provider-quickstart.md', 'config/mixed-provider/catalog.yaml',
+         'config/mixed-provider/providers.json', 'config/mixed-provider/render.sh',
+         'config/mixed-provider/workflow.yaml', 'config/mixed-provider/task.json',
+         'config/mixed-provider/fixture/README.md', 'config/mixed-provider/fixture/data.csv',
+         'config/mixed-provider/fixture/check.sh',
          'config/dependencies', 'config/rbac', 'config/install.yaml', 'config/deploy',
          'docs/helm-installation.md', 'docs/deployment.md', 'docs/releasing.md',
          'docs/developer-onboarding.md', 'docs/first-task.md', 'docs/assets',
@@ -57,6 +62,7 @@ with tarfile.open(archive, 'w:gz') as tar:
     readme = ("# Installation bundle\n\nStart with [Helm installation](docs/helm-installation.md). "
               "Use the matching chart .tgz shipped alongside this archive, or its published OCI version.\n\n"
               "The [first task walkthrough](docs/first-task.md) uses the files in [config/first-task](config/first-task).\n\n"
+              "For OpenAI and Claude together, see the [mixed-provider quickstart](docs/mixed-provider-quickstart.md).\n\n"
               "This is not a source checkout. For development, local image builds and full source references, "
               "clone https://github.com/softcane/managed-agent-orchestrator at the commit in SOURCE.txt "
               "shipped with this bundle. Build and test commands also require that source checkout.\n").encode()

@@ -1,0 +1,31 @@
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: market-git
+spec:
+  timeout: 10m
+  reviewRequired: true
+  coordinator:
+    profileRef: {name: openai-lead}
+    instructions: >-
+      Save a plan, then delegate comparison once to researcher with repositories ["calculator"].
+      Wait for their saved findings. Read the result, fetch the exact reported ref
+      in repos/calculator, switch detached to the reported commit, check the diff,
+      run sh check.sh and use workflow_review on that result.
+      Only after approval, deliver the exact same ref and commit in workflow_result
+      with complete_task true, citing the saved result in references. Output brief
+      as a short summary of the verified figures. Never edit or push as coordinator.
+    outputKinds: {brief: Text}
+  roles:
+    - name: researcher
+      profileRef: {name: claude-research}
+      instructions: >-
+        Read README.md and data.csv in repos/calculator. Create only BRIEF.md using
+        the requested format. Run sh check.sh, commit only BRIEF.md and push HEAD to
+        your assigned task branch. Return findings and the full remote ref and commit
+        for calculator using workflow_result with complete_task false.
+      outputKinds: {findings: Text}
+      closeAfterResult: true
+  requiredWork:
+    - key: comparison
+      role: researcher

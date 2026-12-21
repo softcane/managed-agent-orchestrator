@@ -1,0 +1,13 @@
+{
+  "workflow": "market-git",
+  "goal": "Compare the fictional bicycle sales figures for Sweden and Germany in data.csv. Follow the repository README and verify with sh check.sh. No external research. Keep replies concise.",
+  "checkout": ["calculator"],
+  "repositories": {
+    "calculator": {
+      "url": "https://github.com/OWNER/REPOSITORY.git",
+      "ref": "refs/heads/main",
+      "access": "write",
+      "credential_ref": {"name": "fixture-git-calculator", "key": "token"}
+    }
+  }
+}

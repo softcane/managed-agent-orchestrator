@@ -1,0 +1,17 @@
+{
+  "accounts": [
+    {
+      "name": "openai-lead",
+      "provider": "openai",
+      "apiKeyEnv": "OPENAI_API_KEY"
+    },
+    {
+      "name": "claude-research",
+      "provider": "anthropic",
+      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "environmentKeys": {
+        "REPLACE_ANTHROPIC_ENVIRONMENT_ID": "ANTHROPIC_ENVIRONMENT_KEY"
+      }
+    }
+  ]
+}

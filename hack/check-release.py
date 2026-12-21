@@ -31,6 +31,11 @@ for archive in charts + installs:
             '/config/dependencies/controllers.json', '/hack/install-controllers.sh', '/docs/helm-installation.md',
             '/config/first-task/catalog.yaml', '/config/first-task/providers.json',
             '/config/first-task/task.json', '/config/first-task/render.sh',
+            '/docs/mixed-provider-quickstart.md', '/config/mixed-provider/catalog.yaml',
+            '/config/mixed-provider/providers.json', '/config/mixed-provider/render.sh',
+            '/config/mixed-provider/workflow.yaml', '/config/mixed-provider/task.json',
+            '/config/mixed-provider/fixture/README.md', '/config/mixed-provider/fixture/data.csv',
+            '/config/mixed-provider/fixture/check.sh',
             '/config/crd/bases/orchestration.softcane.io_workflowtemplates.yaml')
         for member in tar.getmembers():
             if member.isfile() and member.name.endswith('.md'):
