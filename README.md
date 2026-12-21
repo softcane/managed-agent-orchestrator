@@ -18,14 +18,13 @@ findings to write the brief. Your app retrieves it over HTTP. Git is optional.
 
 [View the static diagram](docs/assets/agent-workflow.svg)
 
-### Verified with OpenAI and Claude
+### Example with Git review
 
-In a [Git version of this example](docs/mixed-provider-quickstart.md), Claude
-read a CSV of fictional bicycle sales and pushed a report. OpenAI checked out
-the exact commit in a separate Kubernetes Sandbox, ran the test and approved it.
-Both saved results survived an orchestrator restart.
+Claude compares the sample bicycle sales figures and pushes `BRIEF.md` to a
+task branch. The OpenAI coordinator checks out that commit in a separate
+Sandbox, runs the test and reviews the change before returning the brief.
 
-[Workflow YAML](config/mixed-provider/workflow.yaml) · [Task request](config/mixed-provider/task.json)
+[Run this example](docs/mixed-provider-quickstart.md) · [Workflow YAML](config/mixed-provider/workflow.yaml) · [Task request](config/mixed-provider/task.json)
 
 ### Example WorkflowTemplate without Git
 
