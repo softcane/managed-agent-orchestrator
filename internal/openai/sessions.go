@@ -186,39 +186,39 @@ func (s sessionResource) session() task.Session {
 // Create opens a session using the reusable agent and its existing tool set.
 func (c *Client) Create(ctx context.Context, req task.CreateRequest) (task.Session, error) {
 	if err := c.validateRequest(req); err != nil {
-		return task.Session{}, err
+		return task.Session{}, creationFailed("validate_request", "invalid_binding", 0, err)
 	}
 	if strings.TrimSpace(req.Text) == "" {
-		return task.Session{}, fmt.Errorf("%w: missing OpenAI initial input", task.ErrInvalid)
+		return task.Session{}, creationFailed("validate_request", "missing_input", 0, task.ErrInvalid)
 	}
 	binding := req.Workflow.Binding
 	current, err := c.getAgent(ctx, binding.AgentID)
 	if err != nil {
-		return task.Session{}, err
+		return task.Session{}, creationFailed("read_agent", "agent_readback_unverified", 0, err)
 	}
 	observed, err := snapshot(current)
 	if err != nil {
-		return task.Session{}, err
+		return task.Session{}, creationFailed("prepare_request", "invalid_saved_settings", 0, err)
 	}
 	// The API appends instructions to the reusable agent and provides no
 	// immutable version. Compare the current observable configuration first.
 	if observed != binding.ProviderConfig {
-		return task.Session{}, fmt.Errorf("%w: OpenAI saved agent changed after acceptance", task.ErrConflict)
+		return task.Session{}, creationFailed("prepare_request", "saved_agent_changed", 0, task.ErrConflict)
 	}
 	var accepted agentResource
 	if json.Unmarshal([]byte(binding.ProviderConfig), &accepted) != nil {
-		return task.Session{}, fmt.Errorf("%w: saved OpenAI settings are invalid", task.ErrUnknown)
+		return task.Session{}, creationFailed("prepare_request", "invalid_saved_settings", 0, task.ErrUnknown)
 	}
 	override := accepted.agentOverrides
 
 	override.Instructions = accepted.Instructions + "\n\n" + task.TeamInstructions(req.Workflow)
 	if len(override.Instructions) > 1<<20 {
-		return task.Session{}, fmt.Errorf("%w: session instructions exceed provider limit", task.ErrInvalid)
+		return task.Session{}, creationFailed("prepare_request", "instructions_too_long", 0, task.ErrInvalid)
 	}
 
 	override.Tools, err = mergedTools(override.Tools, task.TeamTools())
 	if err != nil {
-		return task.Session{}, err
+		return task.Session{}, creationFailed("prepare_request", "invalid_tools", 0, err)
 	}
 	environment := environmentResource{Type: hostedEnvironment, TemplateID: binding.EnvironmentID, ContainerSize: binding.ContainerSize}
 	if binding.Mode == task.SelfHosted {
@@ -229,11 +229,12 @@ func (c *Client) Create(ctx context.Context, req task.CreateRequest) (task.Sessi
 		Input: initialInput(req), Metadata: sessionMetadata(req), Agent: override,
 	}
 	var session sessionResource
-	if err := c.request(ctx, "create session", http.MethodPost, sessionsPath, nil, body, "", &session); err != nil {
-		return task.Session{}, err
+	status, err := c.requestWithStatus(ctx, "create session", http.MethodPost, sessionsPath, nil, body, "", &session)
+	if err != nil {
+		return task.Session{}, creationFailed("dispatch", "transport_error", status, err)
 	}
 	if !session.matches(req) {
-		return task.Session{}, fmt.Errorf("%w: OpenAI create response did not verify ownership", task.ErrUnknown)
+		return task.Session{}, creationFailed("verify_response", "ownership_unverified", status, task.ErrUnknown)
 	}
 	return session.session(), nil
 }

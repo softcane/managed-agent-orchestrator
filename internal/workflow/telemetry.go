@@ -14,6 +14,7 @@ type assignmentObservation struct {
 	sessionPresent    bool
 	materialized      bool
 	resourcesRetained bool
+	createFailure     task.SessionCreateFailure
 }
 
 // saveAssignment reports changes only after the revision-fenced graph update
@@ -27,11 +28,19 @@ func (e *Engine) saveAssignment(ctx context.Context, r *Record, index int, previ
 	if current == *previous {
 		return nil
 	}
-	e.logAssignment(ctx, *r, m.ID, m.ExecutionID, "assignment_transition",
+	fields := []slog.Attr{
 		assignmentProvider(m.Workflow.Binding.Provider), slog.String("previous_state", previous.state),
 		slog.String("state", current.state), slog.String("reason", current.reason),
 		slog.Bool("session_present", current.sessionPresent), slog.Bool("materialized", current.materialized),
-		slog.Bool("resources_retained", current.resourcesRetained))
+		slog.Bool("resources_retained", current.resourcesRetained),
+	}
+	if current.createFailure.Valid() {
+		fields = append(fields, slog.String("create_stage", current.createFailure.Stage),
+			slog.Int("create_http_status", current.createFailure.HTTPStatus),
+			slog.String("create_category", current.createFailure.Category),
+			slog.Bool("create_definitely_not_created", current.createFailure.DefinitelyNotCreated))
+	}
+	e.logAssignment(ctx, *r, m.ID, m.ExecutionID, "assignment_transition", fields...)
 	*previous = current
 	return nil
 }
@@ -62,17 +71,21 @@ func assignmentStatus(m Member) assignmentObservation {
 		task.Completed, task.Stopping, task.Closed, task.Held:
 		state = string(m.State)
 	}
-	return assignmentObservation{
+	observation := assignmentObservation{
 		state: state, reason: assignmentReason(m.Reason), sessionPresent: m.SessionID != "",
 		materialized: m.Materialized, resourcesRetained: m.ResourcesRetained,
 	}
+	if m.CreateFailure != nil && m.CreateFailure.Valid() {
+		observation.createFailure = *m.CreateFailure
+	}
+	return observation
 }
 
 func assignmentReason(reason string) string {
 	switch reason {
 	case "",
 		"deadline_reached", "execution_record_missing", "invalid_saved_state", "runtime_account_changed",
-		"session_observation_unavailable", "session_create_outcome_unknown", "session_create_unconfirmed",
+		"session_observation_unavailable", "session_create_outcome_unknown", "session_create_unconfirmed", "session_create_rejected",
 		"waiting_for_queued_session", "work_claim_evidence_conflict", "work_claim_outcome_unknown",
 		"unexpected_queued_session", "work_secret_unavailable", "work_acknowledgement_unknown",
 		"work_acknowledgement_pending", "sandbox_identity_unconfirmed", "sandbox_start_pending", "sandbox_claim_secret_missing",

@@ -10,49 +10,51 @@ import (
 
 // Member is an accepted assignment, including its independently frozen Profile.
 type Member struct {
-	ResourcesRetained    bool                   `json:"resources_retained,omitempty"`
-	UnstartedSuspended   bool                   `json:"unstarted_suspended,omitempty"`
-	WaitingForAnswer     bool                   `json:"waiting_for_answer,omitempty"`
-	RecoveryRequested    bool                   `json:"recovery_requested,omitempty"`
-	RecoveryCause        string                 `json:"recovery_cause,omitempty"`
-	ClaimObservation     *task.PollObservation  `json:"claim_observation,omitempty"`
-	ClaimPollHistory     []task.PollObservation `json:"claim_poll_history,omitempty"`
-	ExecutionID          string                 `json:"execution_id,omitempty"`
-	Attempt              int64                  `json:"attempt,omitempty"`
-	Continuation         string                 `json:"continuation,omitempty"`
-	PriorExecutions      []ExecutionRef         `json:"prior_executions,omitempty"`
-	ProtocolHeld         bool                   `json:"protocol_held,omitempty"`
-	ID                   string                 `json:"id"`
-	ParentMemberID       string                 `json:"parent_member_id,omitempty"`
-	Role                 string                 `json:"role"`
-	WorkKey              string                 `json:"work_key,omitempty"`
-	Text                 string                 `json:"text"`
-	Workflow             task.Workflow          `json:"workflow"`
-	Dependencies         []string               `json:"dependencies,omitempty"`
-	Depth                int                    `json:"depth"`
-	CreatedAt            time.Time              `json:"created_at"`
-	Materialized         bool                   `json:"materialized"`
-	ResultID             string                 `json:"result_id,omitempty"`
-	Outcome              string                 `json:"outcome,omitempty"`
-	State                task.State             `json:"state"`
-	SessionID            string                 `json:"session_id,omitempty"`
-	RuntimeEnvironmentID string                 `json:"runtime_environment_id,omitempty"`
-	SandboxName          string                 `json:"sandbox_name,omitempty"`
-	Reason               string                 `json:"reason,omitempty"`
-	StopRequested        bool                   `json:"stop_requested"`
-	AwaitingResponse     bool                   `json:"awaiting_response"`
+	ResourcesRetained    bool                       `json:"resources_retained,omitempty"`
+	UnstartedSuspended   bool                       `json:"unstarted_suspended,omitempty"`
+	WaitingForAnswer     bool                       `json:"waiting_for_answer,omitempty"`
+	RecoveryRequested    bool                       `json:"recovery_requested,omitempty"`
+	RecoveryCause        string                     `json:"recovery_cause,omitempty"`
+	CreateFailure        *task.SessionCreateFailure `json:"create_failure,omitempty"`
+	ClaimObservation     *task.PollObservation      `json:"claim_observation,omitempty"`
+	ClaimPollHistory     []task.PollObservation     `json:"claim_poll_history,omitempty"`
+	ExecutionID          string                     `json:"execution_id,omitempty"`
+	Attempt              int64                      `json:"attempt,omitempty"`
+	Continuation         string                     `json:"continuation,omitempty"`
+	PriorExecutions      []ExecutionRef             `json:"prior_executions,omitempty"`
+	ProtocolHeld         bool                       `json:"protocol_held,omitempty"`
+	ID                   string                     `json:"id"`
+	ParentMemberID       string                     `json:"parent_member_id,omitempty"`
+	Role                 string                     `json:"role"`
+	WorkKey              string                     `json:"work_key,omitempty"`
+	Text                 string                     `json:"text"`
+	Workflow             task.Workflow              `json:"workflow"`
+	Dependencies         []string                   `json:"dependencies,omitempty"`
+	Depth                int                        `json:"depth"`
+	CreatedAt            time.Time                  `json:"created_at"`
+	Materialized         bool                       `json:"materialized"`
+	ResultID             string                     `json:"result_id,omitempty"`
+	Outcome              string                     `json:"outcome,omitempty"`
+	State                task.State                 `json:"state"`
+	SessionID            string                     `json:"session_id,omitempty"`
+	RuntimeEnvironmentID string                     `json:"runtime_environment_id,omitempty"`
+	SandboxName          string                     `json:"sandbox_name,omitempty"`
+	Reason               string                     `json:"reason,omitempty"`
+	StopRequested        bool                       `json:"stop_requested"`
+	AwaitingResponse     bool                       `json:"awaiting_response"`
 }
 
 // ExecutionRef retains identities after a logical member receives a replacement.
 type ExecutionRef struct {
-	ResourcesRetained bool                   `json:"resources_retained,omitempty"`
-	ID                string                 `json:"id"`
-	Attempt           int64                  `json:"attempt"`
-	SessionID         string                 `json:"session_id,omitempty"`
-	SandboxName       string                 `json:"sandbox_name,omitempty"`
-	RecoveryCause     string                 `json:"recovery_cause,omitempty"`
-	ClaimObservation  *task.PollObservation  `json:"claim_observation,omitempty"`
-	ClaimPollHistory  []task.PollObservation `json:"claim_poll_history,omitempty"`
+	ResourcesRetained bool                       `json:"resources_retained,omitempty"`
+	ID                string                     `json:"id"`
+	Attempt           int64                      `json:"attempt"`
+	SessionID         string                     `json:"session_id,omitempty"`
+	SandboxName       string                     `json:"sandbox_name,omitempty"`
+	RecoveryCause     string                     `json:"recovery_cause,omitempty"`
+	CreateFailure     *task.SessionCreateFailure `json:"create_failure,omitempty"`
+	ClaimObservation  *task.PollObservation      `json:"claim_observation,omitempty"`
+	ClaimPollHistory  []task.PollObservation     `json:"claim_poll_history,omitempty"`
 }
 
 // Output preserves original content; the store must never normalize it.

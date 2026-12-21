@@ -74,18 +74,19 @@ type MemberRef struct {
 
 // Snapshot describes eligible work without copying encrypted graph content into history.
 type Snapshot struct {
-	CommandRevision int64       `json:"command_revision"`
-	WaitForCommand  bool        `json:"wait_for_command,omitempty"`
-	KeepOpen        bool        `json:"keep_open,omitempty"`
-	LogicalTerminal bool        `json:"logical_terminal,omitempty"`
-	NextMember      int         `json:"next_member,omitempty"`
-	MemberPageEnd   int         `json:"member_page_end,omitempty"`
-	Deadline        time.Time   `json:"deadline"`
-	Members         []MemberRef `json:"members"`
-	Closed          bool        `json:"closed"`
-	Completed       bool        `json:"completed"`
-	Stopping        bool        `json:"stopping"`
-	Revision        int64       `json:"revision"`
+	WaitingForCleanupIdentity bool        `json:"waiting_for_cleanup_identity,omitempty"`
+	CommandRevision           int64       `json:"command_revision"`
+	WaitForCommand            bool        `json:"wait_for_command,omitempty"`
+	KeepOpen                  bool        `json:"keep_open,omitempty"`
+	LogicalTerminal           bool        `json:"logical_terminal,omitempty"`
+	NextMember                int         `json:"next_member,omitempty"`
+	MemberPageEnd             int         `json:"member_page_end,omitempty"`
+	Deadline                  time.Time   `json:"deadline"`
+	Members                   []MemberRef `json:"members"`
+	Closed                    bool        `json:"closed"`
+	Completed                 bool        `json:"completed"`
+	Stopping                  bool        `json:"stopping"`
+	Revision                  int64       `json:"revision"`
 }
 
 // State is a best-effort query projection; application records remain the evidence store.
@@ -259,6 +260,12 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 			return continueTask(ctx, input)
 		}
 		delay := input.PollInterval
+		// A new snapshot reports that all remaining cleanup is waiting for
+		// identity readback. Finish the current page sweep before slowing down.
+		// Old recorded snapshots omit the flag and replay the original cadence.
+		if snapshot.WaitingForCleanupIdentity && snapshot.NextMember == 0 {
+			delay = max(delay, 30*time.Second)
+		}
 		if !state.Stopping && !snapshot.Deadline.IsZero() {
 			delay = min(delay, snapshot.Deadline.Sub(workflow.Now(ctx)))
 		}

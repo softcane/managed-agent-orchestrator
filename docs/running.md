@@ -55,6 +55,31 @@ The default listener is loopback. The Kubernetes deployment listens on a
 non-loopback address with `--allow-non-loopback` and exposes a private Service.
 Use the access controls described in the deployment guide.
 
+### Diagnose an OpenAI session creation failure
+
+Check `graph.members[].create_failure` in the task response and the matching
+`assignment_transition` log. The log fields are `create_stage`,
+`create_http_status`, `create_category` and `create_definitely_not_created`.
+The HTTP response omits `http_status` when no response was received. The
+diagnostic describes the original attempt, even if a later lookup finds a
+session. It excludes the provider's error body.
+
+For `session_create_rejected`, inspect the failing stage and category. For
+example, a 403 with `model_read_required` means the session API rejected model
+lookup. Check **List models → Read** on the application key, the project's
+model access, and the Agents and Responses permissions. Allow time for key
+changes to propagate. A successful agent read alone does not verify session
+creation. Cancel the held task and confirm that the command was applied
+before submitting a new task with corrected settings.
+
+For `session_create_outcome_unknown`, the provider may already have created a
+session. Never repeat the create based on an empty search. On cancellation,
+`cleanup_session_identity_unknown` leaves the task `blocked` and cancellation
+pending. The service checks again for the exact owned session and closes it
+if it becomes visible. When all remaining cleanup is waiting on unknown
+identities, the service spaces checks at least 30 seconds apart unless woken.
+Preserve the task, provider account and ownership evidence during this hold.
+
 ## Verify with simulated providers
 
 Follow the [developer verification commands](developer-onboarding.md#local-development).

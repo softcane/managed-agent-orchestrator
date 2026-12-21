@@ -37,6 +37,34 @@ func TestTaskWorkflowCompletesOnlyAfterCleanup(t *testing.T) {
 	}
 }
 
+func TestTaskWorkflowBacksOffUnknownCleanupIdentity(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	start := env.Now()
+	var cleanups atomic.Int64
+	registerWorkflowFixture(env,
+		func(context.Context, TaskInput) (Control, error) { return Control{Cancelled: true}, nil },
+		func(context.Context, TaskInput) (Snapshot, error) {
+			if cleanups.Load() == 3 {
+				return Snapshot{Closed: true, Stopping: true}, nil
+			}
+			return Snapshot{Members: []MemberRef{{ID: "work", ExecutionID: "attempt", Cleanup: true}}, Stopping: true, WaitingForCleanupIdentity: true}, nil
+		},
+		func(context.Context, MemberInput) error { return nil },
+		func(context.Context, MemberInput) error { cleanups.Add(1); return nil },
+		func(context.Context, TaskInput) error { return nil },
+	)
+	env.RegisterDelayedCallback(func() {
+		if cleanups.Load() != 1 {
+			t.Errorf("unexpected repeated cleanup: %d attempts", cleanups.Load())
+		}
+	}, 15*time.Second)
+	env.ExecuteWorkflow(TaskWorkflow, TaskInput{Namespace: "ns", TaskID: "task", PollInterval: time.Second})
+	if err := env.GetWorkflowError(); err != nil || env.Now().Sub(start) < time.Minute || cleanups.Load() != 3 {
+		t.Fatalf("cleanup reconciliation: attempts=%d elapsed=%s err=%v", cleanups.Load(), env.Now().Sub(start), err)
+	}
+}
+
 func TestTaskWorkflowPauseWaitsAndWakeResumes(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()

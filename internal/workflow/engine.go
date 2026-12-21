@@ -55,6 +55,10 @@ func (e *Engine) commit(ctx context.Context, r *Record, results ...Result) error
 func syncMember(m *Member, child task.Record) {
 	previousReason := m.Reason
 	syncClaimEvidence(m, child)
+	if child.CreateFailure != nil && child.CreateFailure.Valid() {
+		failure := *child.CreateFailure
+		m.CreateFailure = &failure
+	}
 	m.State = child.State
 	m.ResourcesRetained = child.ResourcesRetained
 	m.SessionID = child.SessionID

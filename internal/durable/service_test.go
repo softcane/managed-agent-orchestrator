@@ -531,6 +531,12 @@ func TestCleanupCanAcknowledgeEarlierCancellationOrCompletionAfterDeadline(t *te
 		if err := svc.ApplyCommand(ctx, "ns", "task", receipts[1].ID); err != nil {
 			t.Fatal(err)
 		}
+		if err := svc.SetState(ctx, "ns", "task", "blocked"); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SetState(ctx, "ns", "task", Running); !errors.Is(err, task.ErrConflict) {
+			t.Fatalf("blocked cancellation reopened execution: %v", err)
+		}
 		if err := svc.SetState(ctx, "ns", "task", Cancelled); err != nil {
 			t.Fatal(err)
 		}

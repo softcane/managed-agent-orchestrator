@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
@@ -153,6 +154,13 @@ func (a *Activities) Control(ctx context.Context, input TaskInput) (Control, err
 					}
 					a.logEvent(ctx, input, slog.LevelInfo, "command_rejected", append(telemetry.CommandAttrs(command.Receipt.ID, command.Input.Kind), slog.String("reason", reason))...)
 					continue
+				}
+				if command.Input.Kind == "cancel" && hasUnknownCleanupIdentity(g) && r.State != "blocked" {
+					if err := a.Commands.SetState(ctx, input.Namespace, input.TaskID, "blocked"); err != nil {
+						return Control{}, safeError(err)
+					}
+					a.logEvent(ctx, input, slog.LevelInfo, "task_state_changed", slog.String("state", "blocked"),
+						slog.String("reason", "cleanup_identity_unknown"))
 				}
 				break
 			}
@@ -343,8 +351,41 @@ func (a *Activities) Snapshot(ctx context.Context, input TaskInput) (Snapshot, e
 
 	s.Members, s.NextMember, s.MemberPageEnd = snapshotPage(r, d, input.NextMember, input.MemberPageEnd, input.InspectionCleanupSweep, s.Stopping || s.Completed)
 	s.WaitForCommand = canWaitForCommand(r, d, s)
+	s.WaitingForCleanupIdentity = (s.Stopping || s.Completed) && onlyUnknownCleanupIdentities(r, d)
 	return s, nil
 
+}
+
+func unknownCleanupIdentity(m graph.Member) bool {
+	return m.State == task.Held && m.StopRequested &&
+		(m.Reason == "cleanup_session_identity_unknown" || m.Reason == "cleanup_work_identity_unknown")
+}
+
+func hasUnknownCleanupIdentity(r graph.Record) bool {
+	return slices.ContainsFunc(r.Members, unknownCleanupIdentity)
+}
+
+func onlyUnknownCleanupIdentities(r graph.Record, d durable.Task) bool {
+	if (d.CleanupRequested || terminalWorkspacePurge(d)) && hasRetainedResources(r) {
+		return false
+	}
+	found := false
+	for _, m := range r.Members {
+		if m.State == task.Closed {
+			continue
+		}
+		if !unknownCleanupIdentity(m) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func rejectedCreate(m graph.Member) bool {
+	return m.State == task.Held && !m.StopRequested && !m.RecoveryRequested &&
+		m.Reason == "session_create_rejected" && m.CreateFailure != nil &&
+		m.CreateFailure.Valid() && m.CreateFailure.DefinitelyNotCreated
 }
 
 // An empty page can hide eligible members elsewhere in the graph. Only park
@@ -368,6 +409,10 @@ func canWaitForCommand(g graph.Record, d durable.Task, s Snapshot) bool {
 	commandWait := d.DesiredState == durable.Paused
 	for _, m := range g.Members {
 		blocked := questionBlocks(d, m.ID)
+		if d.DesiredState == durable.Running && !blocked && rejectedCreate(m) {
+			commandWait = true
+			continue
+		}
 		if m.State != task.Closed {
 			if !m.UnstartedSuspended || m.Materialized || m.SessionID != "" || m.SandboxName != "" ||
 				(d.DesiredState != durable.Paused && !blocked) {
@@ -407,6 +452,9 @@ func snapshotPage(r graph.Record, d durable.Task, offset, end int, sweep int64, 
 			continue
 		}
 		blocked := questionBlocks(d, m.ID)
+		if !stopping && d.DesiredState == durable.Running && !blocked && rejectedCreate(m) {
+			continue
+		}
 		if !stopping && m.UnstartedSuspended && (d.DesiredState == durable.Paused || d.DesiredState == durable.Running && blocked) {
 			continue
 		}

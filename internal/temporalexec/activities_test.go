@@ -188,6 +188,62 @@ func TestActivitiesDeliveredCommandStillApplies(t *testing.T) {
 	}
 }
 
+func TestActivitiesCancellationWaitsForUnknownSessionIdentity(t *testing.T) {
+	a, store, g := newActivitiesFixture(t)
+	g.record.Deadline = store.record.Deadline
+	m := &g.record.Members[0]
+	m.State, m.Reason, m.StopRequested = task.Held, "cleanup_session_identity_unknown", true
+	d := a.Commands.(*durable.Service)
+	if _, _, err := d.Command(t.Context(), "ns", "task", "caller", "cancel", durable.CommandInput{Kind: "cancel"}); err != nil {
+		t.Fatal(err)
+	}
+	input := TaskInput{Namespace: "ns", TaskID: "task"}
+	control, err := a.Control(t.Context(), input)
+	if err != nil || !control.Cancelled || store.record.State != "blocked" || store.record.Commands[0].State != durable.Saved {
+		t.Fatalf("cancellation while identity unknown: control=%+v state=%s command=%s err=%v", control, store.record.State, store.record.Commands[0].State, err)
+	}
+	snapshot, err := a.Snapshot(t.Context(), input)
+	if err != nil || !snapshot.WaitingForCleanupIdentity || snapshot.Closed || len(snapshot.Members) != 1 || !snapshot.Members[0].Cleanup {
+		t.Fatalf("identity hold must remain reconcilable: %+v, %v", snapshot, err)
+	}
+	g.record.Members = append(g.record.Members, graph.Member{ID: "other", ExecutionID: "other-attempt", State: task.Running})
+	snapshot, err = a.Snapshot(t.Context(), input)
+	if err != nil || snapshot.WaitingForCleanupIdentity || len(snapshot.Members) != 2 {
+		t.Fatalf("held identity slowed independent cleanup: %+v, %v", snapshot, err)
+	}
+	for i := range g.record.Members {
+		g.record.Members[i].State = task.Closed
+	}
+	if _, err := a.Control(t.Context(), input); err != nil || store.record.State != durable.Cancelled || store.record.Commands[0].State != durable.Applied {
+		t.Fatalf("resolved cancellation: state=%s command=%s err=%v", store.record.State, store.record.Commands[0].State, err)
+	}
+}
+
+func TestRejectedSessionCreationParksUntilCommandOrDeadline(t *testing.T) {
+	a, store, g := newActivitiesFixture(t)
+	g.record.Deadline = store.record.Deadline
+	m := &g.record.Members[0]
+	m.State, m.Reason, m.Materialized = task.Held, "session_create_rejected", true
+	m.CreateFailure = &task.SessionCreateFailure{Stage: "dispatch", HTTPStatus: 400, Category: "invalid_request", DefinitelyNotCreated: true}
+	input := TaskInput{Namespace: "ns", TaskID: "task"}
+	snapshot, err := a.Snapshot(t.Context(), input)
+	if err != nil || len(snapshot.Members) != 0 || !snapshot.WaitForCommand || snapshot.Closed {
+		t.Fatalf("definitive rejection should park: %+v, %v", snapshot, err)
+	}
+	// An unknown dispatch outcome remains eligible for identity observation.
+	m.CreateFailure.DefinitelyNotCreated = false
+	snapshot, err = a.Snapshot(t.Context(), input)
+	if err != nil || len(snapshot.Members) != 1 || snapshot.WaitForCommand {
+		t.Fatalf("ambiguous outcome must remain observable: %+v, %v", snapshot, err)
+	}
+	m.CreateFailure.DefinitelyNotCreated = true
+	g.record.StopRequested = true
+	snapshot, err = a.Snapshot(t.Context(), input)
+	if err != nil || len(snapshot.Members) != 1 || snapshot.WaitForCommand || snapshot.Closed {
+		t.Fatalf("cancel must reconcile the rejected create: %+v, %v", snapshot, err)
+	}
+}
+
 func TestActivitiesQuestionBlocksAffectedWorkOnly(t *testing.T) {
 	a, s, g := newActivitiesFixture(t)
 	s.record.Questions = []durable.Question{{ID: "question", MemberID: "member", WorkItemIDs: []string{"member"}}}

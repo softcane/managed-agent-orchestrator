@@ -106,6 +106,13 @@ the coordinator answer with its approved revisions. Then check that the task is
 `completed` and the graph is `closed`. Inspection retention leaves resources
 parked until cleanup is explicitly requested.
 
+For an OpenAI session that failed to start, inspect the optional
+`graph.members[].create_failure` and the corresponding entry in
+`prior_executions` after replacement. The `definitely_not_created` flag
+distinguishes confirmed non-creation from an uncertain outcome. A cancellation
+can remain pending with `state: blocked` and `desired_state: cancelled` while
+the service checks ownership. See [session creation diagnostics](running.md#diagnose-an-openai-session-creation-failure).
+
 Collections at `/results`, `/plan`, `/questions`, `/commands` and `/audit`
 accept `offset` and `limit`. The defaults are 0 and 100 and the maximum limit
 is 1000.

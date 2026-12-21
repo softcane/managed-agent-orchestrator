@@ -112,9 +112,11 @@ func loopbackHost(host string) bool {
 
 // Error never includes original response or request content.
 type apiError struct {
-	operation string
-	status    int
-	kind      error
+	operation     string
+	status        int
+	kind          error
+	category      string
+	notDispatched bool
 }
 
 func (e *apiError) Error() string {
@@ -123,7 +125,7 @@ func (e *apiError) Error() string {
 
 func (e *apiError) Unwrap() error { return e.kind }
 
-func failure(operation string, status int, mutation bool) error {
+func failure(operation string, status int, mutation bool) *apiError {
 	kind := task.ErrUnavailable
 	switch {
 	case status == http.StatusNotFound:
@@ -143,11 +145,19 @@ func (c *Client) request(
 	ctx context.Context, operation, method, path string, query url.Values,
 	body any, key string, output any,
 ) error {
+	_, err := c.requestWithStatus(ctx, operation, method, path, query, body, key, output)
+	return err
+}
+
+func (c *Client) requestWithStatus(
+	ctx context.Context, operation, method, path string, query url.Values,
+	body any, key string, output any,
+) (int, error) {
 	var raw []byte
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("%w: encode OpenAI request", task.ErrInvalid)
+			return 0, &apiError{operation: operation, kind: task.ErrInvalid, category: "encode_request", notDispatched: true}
 		}
 		raw = data
 	}
@@ -159,7 +169,7 @@ func (c *Client) request(
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("%w: build OpenAI request", task.ErrInvalid)
+		return 0, &apiError{operation: operation, kind: task.ErrInvalid, category: "build_request", notDispatched: true}
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("OpenAI-Beta", "agents=v1")
@@ -185,22 +195,48 @@ func (c *Client) request(
 			req.Body = io.NopCloser(bytes.NewReader(nil))
 		}
 	}
+	if ctx.Err() != nil {
+		err := failure(operation, 0, mutation)
+		err.category = "context_canceled"
+		err.notDispatched = true
+		return 0, err
+	}
 	response, err := c.httpClient.Do(req)
 	if err != nil {
-		return failure(operation, 0, mutation)
+		err := failure(operation, 0, mutation)
+		err.category = "transport_error"
+		return 0, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return failure(operation, response.StatusCode, mutation)
+	status := response.StatusCode
+	if status < 200 || status >= 300 {
+		err := failure(operation, status, mutation)
+		err.category = httpFailureCategory(status)
+		if operation == "create session" || operation == "read agent" {
+			err.category = providerFailureCategory(response.Body, err.category)
+		}
+		return status, err
 	}
 	if output == nil {
-		return nil
+		return status, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
-	if err != nil || len(data) > maxResponseBytes || json.Unmarshal(data, output) != nil {
-		return failure(operation, 0, mutation)
+	switch {
+	case err != nil:
+		return status, responseFailure(operation, status, mutation, "response_read_error")
+	case len(data) > maxResponseBytes:
+		return status, responseFailure(operation, status, mutation, "response_too_large")
+	case json.Unmarshal(data, output) != nil:
+		return status, responseFailure(operation, status, mutation, "response_decode_error")
 	}
-	return nil
+	return status, nil
+}
+
+func responseFailure(operation string, status int, mutation bool, category string) *apiError {
+	err := failure(operation, 0, mutation)
+	err.status = status
+	err.category = category
+	return err
 }
 
 func (c *Client) historyContext(ctx context.Context, req task.CreateRequest, operation string, identity ...string) context.Context {

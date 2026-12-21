@@ -224,12 +224,13 @@ type Result struct {
 
 // Record is durable task state; its Claim secret is never public JSON.
 type Record struct {
-	PauseRevision     int64             `json:"pause_revision,omitempty"`
-	PauseStage        PauseStage        `json:"pause_stage,omitempty"`
-	ResourcesRetained bool              `json:"resources_retained,omitempty"`
-	PurgeRequested    bool              `json:"purge_requested,omitempty"`
-	ClaimPollHistory  []PollObservation `json:"claim_poll_history,omitempty"`
-	ClaimObservation  *PollObservation  `json:"claim_observation,omitempty"`
+	PauseRevision     int64                 `json:"pause_revision,omitempty"`
+	PauseStage        PauseStage            `json:"pause_stage,omitempty"`
+	ResourcesRetained bool                  `json:"resources_retained,omitempty"`
+	PurgeRequested    bool                  `json:"purge_requested,omitempty"`
+	ClaimPollHistory  []PollObservation     `json:"claim_poll_history,omitempty"`
+	ClaimObservation  *PollObservation      `json:"claim_observation,omitempty"`
+	CreateFailure     *SessionCreateFailure `json:"create_failure,omitempty"`
 
 	ExecutionBackend     string    `json:"execution_backend,omitempty"`
 	WorkItemID           string    `json:"work_item_id,omitempty"`

@@ -48,6 +48,10 @@ type fixture struct {
 	archive               *temporalpayload.Archive
 	catalog               fixtureCatalog
 	provider              *httptest.Server
+	rejectSession         atomic.Bool
+	hideCreatedSession    atomic.Bool
+	sessionCreates        atomic.Int32
+	sessionLookups        atomic.Int32
 	staleClaim            atomic.Pointer[task.PollObservation]
 	retiredSessionPresent atomic.Pointer[string]
 	repositoryRoot        string
@@ -94,6 +98,32 @@ func newFixture(t *testing.T) *fixture {
 	f.seedRepository("formatter", "2")
 	providerFixture := &sim.Simulator{EnvironmentID: f.catalog.claudeEnvironment}
 	f.provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/agents/sessions" {
+			switch r.Method {
+			case http.MethodPost:
+				f.sessionCreates.Add(1)
+				if f.hideCreatedSession.Load() {
+					// The provider commits the session but loses the response.
+					providerFixture.ServeHTTP(httptest.NewRecorder(), r)
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				if f.rejectSession.Load() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error": map[string]string{"code": "forbidden", "message": "Fixture requires model read access " + sim.OpenAIKey},
+					})
+					return
+				}
+			case http.MethodGet:
+				f.sessionLookups.Add(1)
+				if f.hideCreatedSession.Load() {
+					_, _ = io.WriteString(w, `{"data":[],"has_more":false}`)
+					return
+				}
+			}
+		}
 		if session := f.retiredSessionPresent.Load(); session != nil && r.Method == http.MethodGet && r.URL.Path == "/v1/sessions/"+*session {
 			// A stopped work record is insufficient while native session readback is 200.
 			w.Header().Set("Content-Type", "application/json")

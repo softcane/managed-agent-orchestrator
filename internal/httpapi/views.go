@@ -14,6 +14,7 @@ type checkoutResponse struct {
 }
 
 type memberResponse struct {
+	CreateFailure        *task.SessionCreateFailure  `json:"create_failure,omitempty"`
 	Repositories         map[string]checkoutResponse `json:"repositories,omitempty"`
 	ResourcesRetained    bool                        `json:"resources_retained,omitempty"`
 	ClaimPollHistory     []task.PollObservation      `json:"claim_poll_history,omitempty"`

@@ -271,7 +271,7 @@ func (s *State) allowed(record task.Record, now time.Time) bool {
 }
 
 func (s *State) createExecution(req Request, now time.Time) (Response, error) {
-	if req.Execution == nil || req.ClaimSecret != "" || req.Execution.PauseStage != "" || req.Execution.PauseRevision != 0 {
+	if req.Execution == nil || req.ClaimSecret != "" || req.Execution.PauseStage != "" || req.Execution.PauseRevision != 0 || req.Execution.CreateFailure != nil {
 		return Response{}, task.ErrInvalid
 	}
 	r := clone(*req.Execution)
@@ -395,6 +395,9 @@ func (s *State) saveGraph(req Request, now time.Time) (Response, error) {
 		return Response{}, err
 	}
 	if err := s.validateRetentionProjections(old, r); err != nil {
+		return Response{}, err
+	}
+	if err := s.validateCreateFailureProjections(old, r); err != nil {
 		return Response{}, err
 	}
 	if len(r.Members) > len(old.Members) && !s.Durable.AllowsNewWork(now) {

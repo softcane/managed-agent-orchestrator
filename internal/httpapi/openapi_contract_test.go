@@ -137,6 +137,7 @@ func TestOpenAPIContract(t *testing.T) {
 		},
 		PriorExecutions: []workflow.ExecutionRef{{
 			ID: "execution-original", Attempt: 1,
+			CreateFailure:    &task.SessionCreateFailure{Stage: "dispatch", Category: "transport_error"},
 			ClaimObservation: &task.PollObservation{Received: true, SecretPresent: true},
 		}},
 	}}

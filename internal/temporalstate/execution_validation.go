@@ -115,7 +115,7 @@ func preservesRetention(previous, next task.Record) bool {
 }
 
 func preservesEvidence(previous, next task.Record) bool {
-	if !preservesPodRecovery(previous, next) {
+	if !preservesPodRecovery(previous, next) || !preservesCreateFailure(previous, next) {
 		return false
 	}
 	for _, identity := range [...][2]string{
@@ -142,6 +142,37 @@ func preservesEvidence(previous, next task.Record) bool {
 		}
 	}
 	return previous.Result == nil || (next.Result != nil && *previous.Result == *next.Result)
+}
+
+func preservesCreateFailure(previous, next task.Record) bool {
+	failure := next.CreateFailure
+	if previous.CreateFailure != nil && !reflect.DeepEqual(previous.CreateFailure, failure) {
+		return false
+	}
+	if failure == nil {
+		return true
+	}
+	if !failure.Valid() || !next.CreateAttempted || next.Workflow.Binding.Provider != "openai" {
+		return false
+	}
+	if failure.DefinitelyNotCreated && (next.SessionID != "" || next.RuntimeEnvironmentID != "" || next.RuntimeRemoteURL != "" ||
+		next.ClaimAttempted || next.ComputeAttempted || next.SandboxUID != "" || next.Claim.ID != "") {
+		return false
+	}
+	if !failure.DefinitelyNotCreated && next.State == task.Closed && next.SessionID == "" {
+		return false
+	}
+	if previous.CreateFailure != nil {
+		return true
+	}
+	if !previous.CreateAttempted || previous.State != task.Creating || previous.SessionID != "" ||
+		next.SessionID != "" || previous.StopRequested || next.StopRequested {
+		return false
+	}
+	if failure.DefinitelyNotCreated {
+		return next.State == task.Held && next.Reason == "session_create_rejected"
+	}
+	return next.State == task.Creating && next.Reason == "session_create_unconfirmed"
 }
 
 // Recovery history is authority, not a replaceable observation. Older writers

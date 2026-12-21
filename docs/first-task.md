@@ -47,6 +47,12 @@ trailing newlines**. Use `openai-api` for the provider API key, `openai-executor
 for the executor key, and `github-token` for the GitHub token. The worker can
 read its Git credential. Use trusted repository contents.
 
+For a restricted OpenAI application key, enable **Agents → Write**,
+**Model capabilities → Responses → Write** and **List models → Read**.
+The separate executor key connects the self-hosted environment. See
+[session creation diagnostics](running.md#diagnose-an-openai-session-creation-failure)
+if the key can read the agent but cannot start a session.
+
 Replace the values below. Supply comma-separated HTTPS destination CIDRs
 approved for `api.openai.com`, `codex-cloud-environments.chatgpt.com` and
 `github.com` as resolved from the cluster. A single address from a laptop

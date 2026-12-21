@@ -271,7 +271,7 @@ func appliesCleanup(previous, next Task) bool {
 // deadline. The caller may acknowledge the observed outcome without admitting work.
 func allowsCleanupState(previous Task, state string) bool {
 	if previous.DesiredState == Cancelled {
-		return state == Paused || state == Cancelled
+		return state == Paused || state == "blocked" || state == Cancelled
 	}
 	return state == "completed" || state == "failed" || state == "incomplete"
 }

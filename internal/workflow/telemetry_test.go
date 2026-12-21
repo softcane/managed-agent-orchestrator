@@ -139,6 +139,43 @@ func TestAssignmentTransitionRedactsUnknownReasonAndProvider(t *testing.T) {
 	}
 }
 
+func TestAssignmentTransitionReportsSafeCreateFailure(t *testing.T) {
+	t.Parallel()
+	r := temporalRecord()
+	store := &fixtureWorkflowStore{saved: copyGraph(r)}
+	var logs bytes.Buffer
+	engine := Engine{store: store, Now: time.Now, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+	before := assignmentStatus(r.Members[0])
+	failure := task.SessionCreateFailure{Stage: "dispatch", HTTPStatus: 400, Category: "invalid_request", DefinitelyNotCreated: true}
+	child := task.Record{State: task.Held, Reason: "session_create_rejected", CreateFailure: &failure}
+	syncMember(&r.Members[0], child)
+	if err := engine.saveAssignment(t.Context(), &r, 0, &before); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), `"reason":"session_create_rejected"`) ||
+		!strings.Contains(logs.String(), `"create_http_status":400`) ||
+		!strings.Contains(logs.String(), `"create_definitely_not_created":true`) ||
+		!strings.Contains(logs.String(), `"create_stage":"dispatch"`) ||
+		!strings.Contains(logs.String(), `"create_category":"invalid_request"`) {
+		t.Fatalf("expected bounded creation diagnostics, got %s", logs.String())
+	}
+	child.State, child.Reason = task.Closed, ""
+	syncMember(&r.Members[0], child)
+	if r.Members[0].CreateFailure == nil || *r.Members[0].CreateFailure != failure {
+		t.Fatal("closure lost creation diagnostics")
+	}
+	const unsafe = "raw-provider-error"
+	invalid := failure
+	invalid.Category = unsafe
+	r.Members[0].CreateFailure = &invalid
+	if err := engine.saveAssignment(t.Context(), &r, 0, &before); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), unsafe) {
+		t.Fatal("invalid provider error reached transition logs")
+	}
+}
+
 func TestAssignmentTransitionOmitsRejectedSave(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()

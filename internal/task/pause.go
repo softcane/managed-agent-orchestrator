@@ -107,7 +107,7 @@ func (e *Engine) SuspendWorkspace(ctx context.Context, namespace, id string, aut
 
 func (e *Engine) pauseWriter(ctx context.Context, record *Record) error {
 	var status cleanupStatus
-	if record.CreateAttempted || record.SessionID != "" || record.ClaimAttempted {
+	if record.needsProviderCleanup() {
 		if err := e.runtime.ValidateBinding(record.Workflow.Binding); err != nil {
 			status.held = "runtime_account_changed"
 		} else if err := e.stopProvider(ctx, record, &status); err != nil {

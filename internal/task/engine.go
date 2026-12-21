@@ -59,10 +59,15 @@ func (e *Engine) AdvanceTemporal(ctx context.Context, namespace, id string) (err
 		}
 		return e.stop(ctx, &record)
 	}
+	if record.confirmedNoSession() {
+		return e.hold(ctx, &record, "session_create_rejected")
+	}
 
 	// A slow verification or intent commit must not permit a later mutation
 	// beyond the original task deadline. Cleanup uses the independent context
-	// above so it remains possible after the execution window closes.
+	// above so it remains possible after the execution window closes. The
+	// create receipt can also be saved after that window closes.
+	transitionCtx := ctx
 	var stopExecution context.CancelFunc
 	ctx, stopExecution = context.WithDeadline(ctx, record.Deadline)
 	defer stopExecution()
@@ -72,7 +77,7 @@ func (e *Engine) AdvanceTemporal(ctx context.Context, namespace, id string) (err
 	}
 	switch record.State {
 	case Accepted, Creating:
-		return e.create(ctx, &record)
+		return e.create(ctx, transitionCtx, &record)
 	case Claiming:
 		return e.claim(ctx, &record)
 	case Launching:
@@ -114,7 +119,7 @@ func createRequest(record Record) CreateRequest {
 		ParentTaskID: record.ParentID, Workflow: record.Workflow, Text: record.Text}
 }
 
-func (e *Engine) create(ctx context.Context, record *Record) error {
+func (e *Engine) create(ctx, transitionCtx context.Context, record *Record) error {
 	var session Session
 	if record.CreateAttempted {
 		var found bool
@@ -136,6 +141,15 @@ func (e *Engine) create(ctx context.Context, record *Record) error {
 		var err error
 		session, err = e.runtime.Create(ctx, createRequest(*record))
 		if err != nil || session.ID == "" {
+			if record.Workflow.Binding.Provider == "openai" && session.ID == "" {
+				record.CreateFailure = createFailure(err)
+				if record.confirmedNoSession() {
+					return e.hold(transitionCtx, record, "session_create_rejected")
+				}
+				if record.CreateFailure != nil {
+					return e.pending(transitionCtx, record, "session_create_unconfirmed")
+				}
+			}
 			return e.pending(ctx, record, "session_create_unconfirmed")
 		}
 	}
@@ -433,7 +447,7 @@ func (e *Engine) PurgeRetained(ctx context.Context, namespace, id string) (err e
 
 func (e *Engine) retain(ctx context.Context, record *Record) error {
 	var status cleanupStatus
-	if record.CreateAttempted || record.SessionID != "" || record.ClaimAttempted {
+	if record.needsProviderCleanup() {
 		if err := e.runtime.ValidateBinding(record.Workflow.Binding); err != nil {
 			return e.hold(ctx, record, "runtime_account_changed")
 		}
@@ -482,7 +496,7 @@ func (e *Engine) deleteResources(ctx context.Context, record *Record) error {
 	// Independent cleanup gets separate budgets so a provider outage cannot
 	// indefinitely leave task-owned compute running.
 	var status cleanupStatus
-	if record.PauseStage != PauseVerifying && record.PauseStage != PauseDeleting && record.PauseStage != PauseRetained && (record.CreateAttempted || record.SessionID != "" || record.ClaimAttempted) {
+	if record.PauseStage != PauseVerifying && record.PauseStage != PauseDeleting && record.PauseStage != PauseRetained && record.needsProviderCleanup() {
 		if err := e.runtime.ValidateBinding(record.Workflow.Binding); err != nil {
 			status.held = "runtime_account_changed"
 		} else if err := e.stopProvider(ctx, record, &status); err != nil {
@@ -546,7 +560,7 @@ func (e *Engine) stopProvider(ctx context.Context, record *Record, status *clean
 }
 
 func (e *Engine) resolveCleanupIdentities(ctx context.Context, record *Record, status *cleanupStatus) error {
-	if record.CreateAttempted && record.SessionID == "" {
+	if record.CreateAttempted && record.SessionID == "" && !record.confirmedNoSession() {
 		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		session, found, err := e.runtime.Find(lookupCtx, createRequest(*record))
 		cancel()

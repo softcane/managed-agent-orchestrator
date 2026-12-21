@@ -118,6 +118,7 @@ func preservesMember(previous, next workflow.Member) bool {
 	}
 	return sameExecutionRefs(previous.PriorExecutions, next.PriorExecutions) && previous.Continuation == next.Continuation &&
 		preservesProjectedPoll(previous, next) &&
+		(previous.CreateFailure == nil || reflect.DeepEqual(previous.CreateFailure, next.CreateFailure)) &&
 		(previous.RecoveryCause == "" || previous.RecoveryCause == next.RecoveryCause) &&
 		(!previous.WaitingForAnswer || next.WaitingForAnswer) &&
 		(!previous.Materialized || next.Materialized) &&
@@ -134,7 +135,7 @@ func preservesReplacement(previous, next workflow.Member) bool {
 		!previous.StopRequested || next.Attempt != previous.Attempt+1 || next.ExecutionID == "" ||
 		next.ExecutionID == previous.ExecutionID || next.State != task.Accepted || next.StopRequested ||
 		next.ResourcesRetained || next.Materialized || next.SessionID != "" || next.RuntimeEnvironmentID != "" || next.SandboxName != "" ||
-		next.ClaimObservation != nil || len(next.ClaimPollHistory) != 0 || next.RecoveryCause != "" ||
+		next.ClaimObservation != nil || len(next.ClaimPollHistory) != 0 || next.RecoveryCause != "" || next.CreateFailure != nil ||
 		previous.ResultID != next.ResultID || previous.Outcome != next.Outcome ||
 		len(next.PriorExecutions) != len(previous.PriorExecutions)+1 ||
 		!sameExecutionRefs(previous.PriorExecutions, next.PriorExecutions[:len(previous.PriorExecutions)]) {
@@ -149,6 +150,7 @@ func preservesReplacement(previous, next workflow.Member) bool {
 		ID: previous.ExecutionID, Attempt: previous.Attempt, ResourcesRetained: previous.ResourcesRetained,
 		SessionID: previous.SessionID, SandboxName: previous.SandboxName,
 		RecoveryCause: previous.RecoveryCause, ClaimObservation: previous.ClaimObservation, ClaimPollHistory: previous.ClaimPollHistory,
+		CreateFailure: previous.CreateFailure,
 	})
 }
 

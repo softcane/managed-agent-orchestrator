@@ -843,6 +843,8 @@ components:
       - awaiting_response
       - protocol_held
       properties:
+        create_failure:
+          $ref: '#/components/schemas/SessionCreateFailure'
         resources_retained:
           type: boolean
         claim_poll_history:
@@ -1079,6 +1081,7 @@ components:
       additionalProperties: false
       required: [id, attempt]
       properties:
+        create_failure: {$ref: '#/components/schemas/SessionCreateFailure'}
         resources_retained: {type: boolean}
         id: {type: string}
         attempt: {type: integer, format: int64}
@@ -1111,6 +1114,20 @@ components:
         role: {type: string}
         work_key: {type: string}
         outcome: {type: string}
+    SessionCreateFailure:
+      type: object
+      description: Safe diagnostic for the original OpenAI session creation attempt. A later lookup may recover a session after an uncertain failure.
+      additionalProperties: false
+      required: [stage, category, definitely_not_created]
+      properties:
+        stage:
+          type: string
+          enum: [validate_request, read_agent, prepare_request, dispatch, verify_response]
+        http_status: {type: integer, minimum: 100, maximum: 599}
+        category: {type: string, pattern: '^[a-z_]+$'}
+        definitely_not_created:
+          type: boolean
+          description: True only when the create request was never sent or was definitively rejected.
     PollObservation:
       type: object
       additionalProperties: false

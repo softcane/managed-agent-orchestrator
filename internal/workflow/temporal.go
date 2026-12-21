@@ -477,7 +477,11 @@ func (e *Engine) ReplaceMember(ctx context.Context, namespace, id, memberID, exp
 		}
 
 		r.Deliveries = append(r.Deliveries, replacements...)
-		m.PriorExecutions = append(m.PriorExecutions, ExecutionRef{ResourcesRetained: m.ResourcesRetained, ID: m.ExecutionID, Attempt: m.Attempt, SessionID: m.SessionID, SandboxName: m.SandboxName, RecoveryCause: m.RecoveryCause, ClaimObservation: m.ClaimObservation, ClaimPollHistory: slices.Clone(m.ClaimPollHistory)})
+		m.PriorExecutions = append(m.PriorExecutions, ExecutionRef{
+			ResourcesRetained: m.ResourcesRetained, ID: m.ExecutionID, Attempt: m.Attempt,
+			SessionID: m.SessionID, SandboxName: m.SandboxName, RecoveryCause: m.RecoveryCause,
+			CreateFailure: m.CreateFailure, ClaimObservation: m.ClaimObservation, ClaimPollHistory: slices.Clone(m.ClaimPollHistory),
+		})
 		m.Attempt++
 		m.ExecutionID = executionID(m.ID, m.Attempt)
 		m.Continuation = continuation
@@ -487,6 +491,7 @@ func (e *Engine) ReplaceMember(ctx context.Context, namespace, id, memberID, exp
 		m.ProtocolHeld = false
 		m.RecoveryRequested = false
 		m.RecoveryCause = ""
+		m.CreateFailure = nil
 		m.ClaimObservation = nil
 		m.ClaimPollHistory = nil
 		m.WaitingForAnswer = false

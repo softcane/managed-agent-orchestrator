@@ -15,7 +15,7 @@ func (s *State) validateArchivedExecutions(previous, next workflow.Record) error
 			continue
 		}
 		closed, exists := s.Executions[before.ExecutionID]
-		if !exists && !before.Materialized && before.SessionID == "" && before.ClaimObservation == nil {
+		if !exists && !before.Materialized && before.SessionID == "" && before.ClaimObservation == nil && before.CreateFailure == nil {
 			continue
 		}
 		if !exists {
@@ -23,11 +23,32 @@ func (s *State) validateArchivedExecutions(previous, next workflow.Record) error
 		}
 		if closed.State != task.Closed || closed.ParentID != previous.ID || closed.WorkItemID != before.ID ||
 			closed.Attempt != before.Attempt || closed.SessionID != before.SessionID || closed.ResourcesRetained != before.ResourcesRetained ||
-			!reflect.DeepEqual(closed.ClaimObservation, before.ClaimObservation) || !slices.Equal(closed.ClaimPollHistory, before.ClaimPollHistory) {
+			!reflect.DeepEqual(closed.ClaimObservation, before.ClaimObservation) || !slices.Equal(closed.ClaimPollHistory, before.ClaimPollHistory) ||
+			!reflect.DeepEqual(closed.CreateFailure, before.CreateFailure) {
 			return task.ErrConflict
 		}
 		if queueHeld(closed) {
 			return task.ErrUnknown
+		}
+	}
+	return nil
+}
+
+func (s *State) validateCreateFailureProjections(previous, next workflow.Record) error {
+	for i, member := range next.Members {
+		if member.CreateFailure == nil {
+			continue
+		}
+		if i >= len(previous.Members) || !member.CreateFailure.Valid() || !member.Materialized {
+			return task.ErrInvalid
+		}
+		if reflect.DeepEqual(previous.Members[i].CreateFailure, member.CreateFailure) {
+			continue
+		}
+		child, exists := s.Executions[member.ExecutionID]
+		if !exists || child.ParentID != next.ID || child.WorkItemID != member.ID || child.Attempt != member.Attempt ||
+			!reflect.DeepEqual(child.CreateFailure, member.CreateFailure) {
+			return task.ErrConflict
 		}
 	}
 	return nil
@@ -106,7 +127,7 @@ func (s *State) verifyCleanup() error {
 			if p.ResourcesRetained {
 				return task.ErrConflict
 			}
-			if err := verify(m.ID, p.ID, p.Attempt, p.SessionID != "" || p.SandboxName != "" || p.ClaimObservation != nil); err != nil {
+			if err := verify(m.ID, p.ID, p.Attempt, p.SessionID != "" || p.SandboxName != "" || p.ClaimObservation != nil || p.CreateFailure != nil); err != nil {
 				return err
 			}
 		}
