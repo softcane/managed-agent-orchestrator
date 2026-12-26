@@ -48,12 +48,12 @@ type TaskInput struct {
 
 // MemberInput identifies one bounded execution episode of a logical assignment.
 type MemberInput struct {
-	Purge       bool       `json:"purge,omitempty"`
-	Task        TaskInput  `json:"task"`
-	MemberID    string     `json:"member_id"`
-	ExecutionID string     `json:"execution_id"`
-	Cleanup     bool       `json:"cleanup"`
-	Deadline    *time.Time `json:"deadline,omitempty"`
+	Purge       bool      `json:"purge,omitempty"`
+	Task        TaskInput `json:"task"`
+	MemberID    string    `json:"member_id"`
+	ExecutionID string    `json:"execution_id"`
+	Cleanup     bool      `json:"cleanup"`
+	Deadline    time.Time `json:"deadline"`
 }
 
 // Control is a projection of durable commands applied by an Activity.
@@ -205,8 +205,6 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 			}
 			continue
 		}
-		memberDeadline := &snapshot.Deadline
-
 		children := make([]workflow.ChildWorkflowFuture, 0, len(snapshot.Members))
 		for _, member := range snapshot.Members {
 			childCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
@@ -218,7 +216,7 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 			})
 			children = append(children, workflow.ExecuteChildWorkflow(childCtx, WorkWorkflowName, MemberInput{
 				Task: operation, MemberID: member.ID, ExecutionID: member.ExecutionID,
-				Cleanup: state.Stopping || control.Paused || member.Cleanup, Deadline: memberDeadline, Purge: member.Purge,
+				Cleanup: state.Stopping || control.Paused || member.Cleanup, Deadline: snapshot.Deadline, Purge: member.Purge,
 			}))
 		}
 		if !state.Stopping && len(children) > 0 {
@@ -233,7 +231,7 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 				}
 			}
 		}
-		if !control.Paused && !state.Stopping && (!deadlineReached(ctx, snapshot.Deadline)) {
+		if !control.Paused && !state.Stopping && !deadlineReached(ctx, snapshot.Deadline) {
 			if err := workflow.ExecuteActivity(ctx, activityReply, operation).Get(ctx, nil); err != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -305,13 +303,13 @@ func WorkItemWorkflow(ctx workflow.Context, input MemberInput) error {
 	if input.Cleanup {
 		return workflow.ExecuteActivity(ctx, activityCleanup, input).Get(ctx, nil)
 	}
-	if input.Deadline != nil && deadlineReached(ctx, *input.Deadline) {
+	if deadlineReached(ctx, input.Deadline) {
 		return nil
 	}
 	if err := workflow.ExecuteActivity(ctx, activityAdvance, input).Get(ctx, nil); err != nil {
 		return err
 	}
-	if input.Deadline != nil && deadlineReached(ctx, *input.Deadline) {
+	if deadlineReached(ctx, input.Deadline) {
 		return nil
 	}
 	return workflow.ExecuteActivity(ctx, activityTools, input).Get(ctx, nil)

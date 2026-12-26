@@ -321,7 +321,7 @@ func (s *State) saveExecution(req Request, now time.Time) (Response, error) {
 	}
 	if old.Claim.Secret == "" {
 		hasSecret := r.Claim.Secret != ""
-		if hasSecret != hasOriginalClaimSecretEvidence(r) {
+		if hasSecret != task.HasClaimSecretEvidence(r) {
 			return Response{}, task.ErrInvalid
 		}
 		if hasSecret && (!old.ClaimAttempted || old.ClaimObservation != nil || old.Claim.ID != "") {

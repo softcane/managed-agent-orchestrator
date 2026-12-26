@@ -138,13 +138,15 @@ def main():
     assert read('get', 'pod', pod, '-o', 'jsonpath={.metadata.uid}') == uid
     finish(provider, url, member)
     run(['helm', 'uninstall', 'mao', '--kube-context', CONTEXT, '-n', NAMESPACE, '--wait', '--timeout', '180s'], 'uninstall')
+    reused = run(['helm', 'install', *args], 'reject-retained-claim', okay=False)
+    assert reused.returncode and 'mao-data claim already exists' in reused.stderr, reused.stderr
     assert read('get', 'pvc', 'mao-data', '-o', 'jsonpath={.metadata.uid}') == pvc_uid
     assert read('get', 'deployments', '-l', 'app.kubernetes.io/instance=mao', '-o', 'name') == ''
     assert read('get', 'secret', 'mao-secrets', '-o', 'name') == 'secret/mao-secrets'
     assert read('get', 'configmap', 'mao-config', '-o', 'name') == 'configmap/mao-config'
     assert read('get', 'crd', 'workflowtemplates.orchestration.softcane.io', '-o', 'name')
     (OUT/'summary.json').write_text(json.dumps({'installed': True, 'upgrade_rejected': True,
-        'task_completed': True, 'uninstall_retained_data_and_external_configuration': True,
+        'task_completed': True, 'retained_claim_reuse_rejected': True, 'uninstall_retained_data_and_external_configuration': True,
         'real_provider_calls': False}, indent=2))
     print('Helm installation, upgrade rejection, simulated task and retained-data uninstall passed.')
 

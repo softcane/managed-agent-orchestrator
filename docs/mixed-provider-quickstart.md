@@ -97,9 +97,11 @@ k create secret generic claude-environment --from-file=key="$KEYS/anthropic-envi
 k create secret generic fixture-git-calculator --from-file=token="$KEYS/github-token"
 
 cat > "$WORK/values.yaml" <<YAML
-activeBuild: "$BUILD"
-workers:
-  "$BUILD": {image: "$IMAGE", imagePullPolicy: Never, replicas: 1}
+worker:
+  build: "$BUILD"
+  image: "$IMAGE"
+  imagePullPolicy: Never
+  replicas: 1
 storage: {className: standard, accessMode: ReadWriteOnce, size: 10Gi}
 YAML
 helm install mao charts/managed-agent-orchestrator --kube-context "$CONTEXT" \

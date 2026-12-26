@@ -47,9 +47,9 @@ func TestDeadlineContractAdmissionRequiresTimeoutAndDoesNotAddDefaults(t *testin
 	t.Parallel()
 	store := &admissionStore{}
 	spec := task.Workflow{
-		Binding:         task.Binding{Mode: task.Hosted},
-		Policy:          &task.Policy{RequireIndependentReview: true},
-		OutputKinds:     map[string]string{"answer": "text"},
+		Binding:     task.Binding{Mode: task.Hosted},
+		Policy:      &task.Policy{RequireIndependentReview: true},
+		OutputKinds: map[string]string{"answer": "text"},
 	}
 	input := task.Input{Checkout: []string{}, Workflow: "recipe", Text: "Summarize."}
 	service := &Service{store: store, catalog: admissionCatalog{spec: spec}, runtime: fixtureRuntime{}}

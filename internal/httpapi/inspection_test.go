@@ -18,7 +18,7 @@ func TestInspectionStatusAndExplicitCleanup(t *testing.T) {
 	store := &httpJourneyStore{tasks: map[string]durable.Task{
 		"research/inspection": {ID: "inspection", Namespace: "research", Backend: durable.Backend,
 			InspectionRetention: true,
-			State: "completed", DesiredState: durable.Running, Deadline: time.Now().Add(-time.Minute)},
+			State:               "completed", DesiredState: durable.Running, Deadline: time.Now().Add(-time.Minute)},
 	}}
 	records, err := durable.NewService(store)
 	if err != nil {

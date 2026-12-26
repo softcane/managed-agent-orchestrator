@@ -12,7 +12,6 @@ func TestDeadlineContractExecutionUsesOriginalTaskDeadline(t *testing.T) {
 			r := executionRecord()
 			r.ExecutionBackend = "temporal"
 
-
 			r.Workflow.Binding.Mode = Hosted
 
 			if expired {

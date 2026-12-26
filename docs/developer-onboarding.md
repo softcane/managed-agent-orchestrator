@@ -540,10 +540,8 @@ Use those exact identities instead of guessing from similar resource names.
 | Held member or message | Recorded reason and provider evidence; preserve the ownership records. |
 | Resources remain after work ends | Inspection retention, pending cleanup and command state. |
 
-Use [troubleshooting](running.md) for readiness and logs. Worker versions used by
-active histories must remain available during upgrades. Follow the
-[deployment procedure](deployment.md#promote-roll-back-and-retire) to promote,
-roll back and retire builds.
+Use [troubleshooting](running.md) for readiness and logs. Restart workers with
+the same image and Build ID. To change versions, [reinstall the alpha](deployment.md#reinstall-for-a-new-release).
 
 ## Find your way through the code
 

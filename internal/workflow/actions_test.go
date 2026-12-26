@@ -172,7 +172,6 @@ func TestAssignmentsRequireSavedDependencies(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
 
-
 	r.Workflow.Roles = []task.Role{
 		{Name: "developer", DelegateRoles: []string{"tester"}},
 		{Name: "tester", DependsOn: []string{"developer"}},

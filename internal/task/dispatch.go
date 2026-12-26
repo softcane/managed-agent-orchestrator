@@ -37,8 +37,3 @@ func CheckMessageDispatch(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
-
-// RetiredExternalTool identifies historical orchestration tools unavailable to deadline-contract tasks.
-func RetiredExternalTool(name string) bool {
-	return name == "workflow_action" || name == "workflow_actions"
-}

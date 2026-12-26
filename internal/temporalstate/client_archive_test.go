@@ -85,7 +85,7 @@ func publishClientArchive(t *testing.T, archive *temporalpayload.Archive, ns, id
 	}
 }
 
-func TestFinalReadsDoNotNeedRetiredTemporalWorker(t *testing.T) {
+func TestFinalReadsDoNotNeedRunningWorker(t *testing.T) {
 	t.Parallel()
 	archive, _ := newClientArchive(t)
 	state := finalArchiveFixture()
@@ -124,7 +124,7 @@ func TestFinalReadsDoNotNeedRetiredTemporalWorker(t *testing.T) {
 		t.Fatalf("late command mutated final evidence: %v", err)
 	}
 	if len(temporal.queries) != 0 {
-		t.Fatalf("final reads queried a retired pinned run: %v", temporal.queries)
+		t.Fatalf("final reads queried the closed workflow: %v", temporal.queries)
 	}
 }
 

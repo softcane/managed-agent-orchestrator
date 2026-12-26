@@ -562,7 +562,6 @@ func TestDeadlineContractReplacementExceedsOldAttemptCapWithoutRenewingDeadline(
 	t.Parallel()
 	r := temporalRecord()
 
-
 	r.Workflow.Policy = &task.Policy{}
 	m := &r.Members[0]
 	m.State, m.StopRequested = task.Closed, true

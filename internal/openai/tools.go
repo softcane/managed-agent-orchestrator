@@ -13,7 +13,6 @@ import (
 )
 
 func mergedTools(saved []json.RawMessage, definitions []task.ToolDefinition) ([]json.RawMessage, error) {
-	existing := make(map[string]bool, len(saved))
 	merged := make([]json.RawMessage, 0, len(saved)+len(definitions))
 	for _, tool := range saved {
 		var metadata struct {
@@ -23,18 +22,12 @@ func mergedTools(saved []json.RawMessage, definitions []task.ToolDefinition) ([]
 		if json.Unmarshal(tool, &metadata) != nil || metadata.Type == "" {
 			return nil, fmt.Errorf("%w: invalid saved OpenAI tool", task.ErrUnknown)
 		}
-		if task.RetiredExternalTool(metadata.Name) {
-			continue
+		if strings.HasPrefix(metadata.Name, "workflow_") {
+			return nil, fmt.Errorf("%w: saved OpenAI agent has a reserved workflow tool", task.ErrConflict)
 		}
 		merged = append(merged, tool)
-		if metadata.Type == "function" {
-			existing[metadata.Name] = true
-		}
 	}
 	for _, tool := range definitions {
-		if existing[tool.Name] {
-			return nil, fmt.Errorf("%w: saved OpenAI agent has a reserved workflow function", task.ErrConflict)
-		}
 		wire := struct {
 			Type        string          `json:"type"`
 			Name        string          `json:"name"`

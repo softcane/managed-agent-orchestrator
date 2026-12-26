@@ -16,8 +16,8 @@ requests and `main` with read-only repository permissions. Pushes to `main`
 that change only the root README or GIF and PNG files in `docs/assets/`
 skip the repeat run. Pull requests, manual runs and releases keep the full checks.
 CI checks Go, generated API files, workflow syntax, vulnerabilities, Temporal
-recovery, task lifecycle, storage and packaging. It installs and upgrades the
-validated Helm package in Kind. CI uses simulated providers without credentials.
+recovery, task lifecycle, storage and packaging. It installs the Helm package in Kind and verifies
+that the chart rejects an in-place upgrade. CI uses simulated providers without credentials.
 Native amd64 and arm64 jobs also build and smoke-test the worker and service images.
 Disposable GitHub-hosted Linux jobs remove unused Android, .NET and Haskell SDKs
 to leave room for Go builds and Kind image exports. The cleanup helper refuses
@@ -85,7 +85,7 @@ into a temporary chart copy, leaving the source chart unchanged. The output has:
 
 | File | Contents |
 | --- | --- |
-| `managed-agent-orchestrator-VERSION.tgz` | Helm chart with values validation and upgrade guards. |
+| `managed-agent-orchestrator-VERSION.tgz` | Helm chart for a fresh installation. |
 | `managed-agent-orchestrator-VERSION-install.tar.gz` | Controller installer, pinned dependency metadata, catalog CRDs, deployment helpers and installation guides. |
 | `SOURCE.txt` | Source commit, version and whether the working tree was dirty. |
 | `SHA256SUMS` | SHA-256 checksums of the prepared artifacts. |
@@ -117,7 +117,5 @@ Images are under `ghcr.io/softcane/managed-agent-orchestrator/`. Charts are unde
 The OCI chart version omits the Git tag's leading `v`. Release notes list only the
 images actually published; missing provider images are not silently assumed.
 
-A Helm upgrade cannot replace Temporal's worker routing procedure. Keep older
-builds until their pinned histories drain, promote explicitly, and reconcile
-Helm's `activeBuild` afterward. The [installation guide](helm-installation.md#4-add-promote-and-retire-builds)
-describes that lifecycle and the limits of rollback/uninstall.
+Alpha releases require a [fresh installation](deployment.md#reinstall-for-a-new-release).
+Ship the matching image, chart, CRDs and installation instructions together.

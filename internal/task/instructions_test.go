@@ -21,10 +21,7 @@ func TestTeamInstructionsUseApplicationResponseIDs(t *testing.T) {
 
 func TestCurrentContractAdvertisesRepositoryToolsWithoutExternalJobs(t *testing.T) {
 	t.Parallel()
-	workflow := Workflow{
-
-		Policy: &Policy{},
-	}
+	workflow := Workflow{Policy: &Policy{}}
 	instructions := TeamInstructions(workflow)
 	for _, term := range []string{"workflow_action", "experiment", "downstream jobs"} {
 		if strings.Contains(instructions, term) {

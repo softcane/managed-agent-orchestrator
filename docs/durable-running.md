@@ -246,14 +246,11 @@ still require verification before any retry.
 The Anthropic worker image uses `STOPSIGNAL SIGKILL`: infrastructure Pod deletion
 interrupts the worker instead of allowing the native CLI's SIGTERM handler to
 stop its work claim. Task cancellation and cleanup remain explicit provider API
-operations owned by the orchestrator. Deploy this image with the updated service;
-lease reconciliation alone cannot resume a claim already stopped by an older
-image. Native shutdown-time memory synchronization is not part of this crash
-recovery guarantee.
+operations owned by the orchestrator. A stopped claim cannot resume.
+Native shutdown-time memory synchronization falls outside this recovery guarantee.
 
-Historical preparation receipts without a PVC UID cannot establish storage
-continuity after Pod replacement. Such a persistent workspace stays held for
-recovery. Keep its original worker build available when draining older tasks.
+Persistent workspace recovery requires a matching PVC UID. If the receipt lacks
+that identity, the task stays held after Pod replacement.
 
 Deleting the Sandbox retires its claim. A new task attempt receives a fresh
 Sandbox and claim, and restores the remote assignment branch or admission baseline for repository tasks. Completion
@@ -285,13 +282,12 @@ simulated operational evidence for seven days.
   from backup. Temporal needs the original bytes to replay its history.
 - If work is paused, inspect the task's suspension or restoration state before
   issuing a resume. The original deadline remains in force.
-- Keep worker builds available for the histories assigned to them. Use the
-  [deployment guide](deployment.md) for promotion and retirement. Use a task command to drive
-  cleanup and verify closure in the API.
+- Restart workers with the same build. Use a task command to drive cleanup
+  and verify closure in the API. [Reinstall](deployment.md#reinstall-for-a-new-release)
+  when changing releases.
 
 See [Temporal execution](../internal/temporalexec/README.md) for durable
-ownership, retention and upgrade behavior.
-
+ownership, retention and restart behavior.
 
 ## Message and cross-task claim recovery
 
@@ -319,14 +315,9 @@ Receipts contain identities and an authority digest, not credentials or work
 secrets. They survive queue rollover and remain with queue history, adding one
 small record per completed execution; they are not silently expired.
 
-An old queue workflow that never recorded such a receipt cannot prove a historic
-release retroactively. The existing exact operator-configured retirement policy
-remains available after independent stopped-work and absent-session checks.
-Pinned older queue workflows also need an appropriate deployment transition;
-missing proof fails closed rather than granting a new claim.
+An operator can also authorize an exact retired work identity. The orchestrator
+still checks that the work stopped and the session is absent before polling again.
 
-New Anthropic Sandboxes use `--max-idle=0` with the pinned worker CLI. The task
-deadline, release and cancellation own worker lifetime, so an idle developer can
-remain available for a correction. Existing owned Sandboxes with the exact
-previous command are still recognized for observation and cleanup without
-rewriting their Pods; new Sandboxes always receive the updated arguments.
+Anthropic Sandboxes use `--max-idle=0` with the pinned worker CLI. The task
+deadline, release and cancellation control worker lifetime, so an idle developer
+can remain available for a correction.

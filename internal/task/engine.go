@@ -178,7 +178,7 @@ func (e *Engine) create(ctx, transitionCtx context.Context, record *Record) erro
 }
 
 func (e *Engine) claim(ctx context.Context, record *Record) error {
-	if record.ClaimAttempted && acceptedClaimRecorded(*record) {
+	if record.Claim.Secret != "" && HasClaimSecretEvidence(*record) {
 		// The accepted response and secret committed before a process stopped
 		// between evidence publication and its phase projection. No new poll.
 		record.State = Launching
@@ -209,14 +209,15 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 		err = ErrUnknown
 	}
 	if observation != (PollObservation{}) {
-		if record.ClaimObservation != nil && *record.ClaimObservation != observation {
-			return e.hold(ctx, record, "work_claim_evidence_conflict")
-		}
 		record.ClaimObservation = &observation
 		// Preserve an accepted owned result with its observation. Invalid or
 		// foreign candidates stay diagnostic evidence only, without secrets.
 		if err == nil && found && claim.ID != "" && claim.SessionID == record.SessionID {
 			record.Claim = claim
+			if claim.Secret != "" && !HasClaimSecretEvidence(*record) {
+				record.Claim = Claim{}
+				err = ErrUnknown
+			}
 		}
 		if saveErr := e.save(ctx, record); saveErr != nil {
 			return saveErr
@@ -225,10 +226,7 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 			return retireErr
 		}
 	}
-	if err != nil {
-		return e.hold(ctx, record, "work_claim_outcome_unknown")
-	}
-	if !found {
+	if err != nil || !found || record.ClaimObservation == nil {
 		return e.hold(ctx, record, "work_claim_outcome_unknown")
 	}
 	// Only an accepted matching claim grants execution/cleanup authority.
@@ -236,8 +234,7 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 	if claim.SessionID != record.SessionID || claim.ID == "" {
 		return e.hold(ctx, record, "unexpected_queued_session")
 	}
-	record.Claim = claim
-	if claim.Secret == "" {
+	if record.Claim.Secret == "" {
 		return e.hold(ctx, record, "work_secret_unavailable")
 	}
 	record.State = Launching
@@ -252,6 +249,9 @@ func (e *Engine) launch(ctx context.Context, record *Record) error {
 		return e.hold(ctx, record, "sandbox_claim_secret_missing")
 	}
 	if record.Workflow.Binding.Provider == "anthropic" && !record.ClaimAcknowledged {
+		if !HasClaimSecretEvidence(*record) {
+			return e.hold(ctx, record, "work_claim_outcome_unknown")
+		}
 		if err := e.runtime.Acknowledge(ctx, record.Workflow.Binding, record.Claim); err != nil {
 			if errors.Is(err, ErrUnknown) {
 				return e.hold(ctx, record, "work_acknowledgement_unknown")
@@ -606,15 +606,6 @@ func (e *Engine) inspectCleanupClaim(ctx context.Context, record *Record, status
 	// to acknowledge or launch a claim whose original poll outcome was lost.
 	record.Claim = Claim{ID: claim.ID, SessionID: claim.SessionID}
 	return e.save(ctx, record)
-}
-
-func acceptedClaimRecorded(record Record) bool {
-	observation := record.ClaimObservation
-	return observation != nil && observation.Received && observation.Failure == "" &&
-		observation.HTTPStatus >= 200 && observation.HTTPStatus < 300 &&
-		(observation.State == "queued" || observation.State == "starting") && !observation.Acknowledged && observation.SecretPresent &&
-		observation.EnvironmentID == record.Workflow.Binding.EnvironmentID && observation.WorkID == record.Claim.ID &&
-		observation.SessionID == record.SessionID && record.Claim.SessionID == record.SessionID && record.Claim.ID != "" && record.Claim.Secret != ""
 }
 
 func (e *Engine) retireObservedClaim(ctx context.Context, record *Record) (bool, error) {

@@ -43,6 +43,8 @@ func TestParseOptions(t *testing.T) {
 		ok   bool
 	}{
 		{"default loopback listener", "", true},
+		{"matching build", "--temporal-build=" + binaryVersion(), true},
+		{"different build", "--temporal-build=other-" + binaryVersion(), false},
 		{"IPv6 loopback listener", "--listen=[::1]:8080", true},
 		{"active task observation interval", "--reconcile-interval=250ms", true},
 		{"invalid observation interval", "--reconcile-interval=0", false},

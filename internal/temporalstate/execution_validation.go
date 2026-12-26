@@ -24,7 +24,7 @@ func preservesClaimEvidence(previous, next task.Record) bool {
 		return false
 	}
 	if !previous.ClaimAcknowledged && next.ClaimAcknowledged &&
-		(previous.Claim.Secret == "" || !hasOriginalClaimSecretEvidence(previous)) {
+		(previous.Claim.Secret == "" || !task.HasClaimSecretEvidence(previous)) {
 		return false
 	}
 	if len(next.ClaimPollHistory) < len(previous.ClaimPollHistory) ||

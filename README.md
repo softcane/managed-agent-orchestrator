@@ -97,5 +97,6 @@ It simulates agents and workspaces. Look for `PASS` and
 
 [Watch a Git task](docs/assets/task-flow.gif) · [Static diagram](docs/assets/task-flow.png) · [Watch a workflow with a reviewer](docs/developer-onboarding.md#workflow-example)
 
-**Experimental alpha.** The HTTP API has no built-in authentication. Keep it
-private and put access control in front of it.
+**Experimental alpha.** [Reinstall for each new release](docs/deployment.md#reinstall-for-a-new-release).
+If you have running tasks, finish or cancel them on their original build first.
+Keep the HTTP API private and put access control in front of it. It has no built-in authentication.

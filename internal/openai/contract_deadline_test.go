@@ -81,15 +81,17 @@ func TestHistoryResumesAfterClientRestart(t *testing.T) {
 	}
 }
 
-func TestFiltersSavedExternalTools(t *testing.T) {
-	saved := []json.RawMessage{
-		json.RawMessage(`{"type":"function","name":"workflow_action"}`),
-		json.RawMessage(`{"type":"function","name":"workflow_actions"}`),
-		json.RawMessage(`{"type":"function","name":"non_orchestrator"}`),
+func TestSavedToolsCannotUseWorkflowNamespace(t *testing.T) {
+	saved := []json.RawMessage{json.RawMessage(`{"type":"function","name":"read_file"}`)}
+	tools, err := mergedTools(saved, task.TeamTools())
+	if err != nil || len(tools) != len(task.TeamTools())+1 || string(tools[0]) != string(saved[0]) {
+		t.Fatal("saved agent tool was not preserved")
 	}
-	tools, err := mergedTools(saved, nil)
-	if err != nil || len(tools) != 1 || string(tools[0]) != string(saved[2]) {
-		t.Fatalf("saved tools = %s, error=%v", tools, err)
+	for _, name := range []string{"workflow_result", "workflow_unknown"} {
+		saved[0] = json.RawMessage(fmt.Sprintf(`{"type":"function","name":%q}`, name))
+		if _, err := mergedTools(saved, task.TeamTools()); !errors.Is(err, task.ErrConflict) {
+			t.Fatalf("reserved tool %q accepted: %v", name, err)
+		}
 	}
 }
 

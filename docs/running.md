@@ -23,7 +23,9 @@ environment variable holding that environment key. Keep those values in Secrets.
 ```
 
 Provision reusable provider agents and any referenced provider environments
-separately, and put their native IDs into the catalog. For dedicated compute, configure SandboxTemplates, the
+separately, and put their native IDs into the catalog. Reserve the `workflow_`
+tool prefix for the orchestrator. Remove unsupported workflow tools from saved
+agents before submitting tasks. For dedicated compute, configure SandboxTemplates, the
 provider-specific work credentials and enforced network policies. The
 [installation guide](helm-installation.md) shows the
 catalog and templates.

@@ -47,32 +47,32 @@ type SecretReference struct {
 
 // Binding is an accepted snapshot. It contains credential references, never values.
 type Binding struct {
-	Pool *EnvironmentPool `json:"environment_pool,omitempty"`
-	QueueScope            string          `json:"queue_scope,omitempty"`
-	Provider              string          `json:"provider"`
-	Mode                  string          `json:"mode"`
-	Account               string          `json:"account"`
-	RuntimeScope          string          `json:"runtime_scope"`
-	AgentID               string          `json:"agent_id"`
-	AgentVersion          int64           `json:"agent_version"`
-	EnvironmentID         string          `json:"environment_id"`
-	ProfileName           string          `json:"profile_name"`
-	ProfileUID            string          `json:"profile_uid"`
-	ProfileGeneration     int64           `json:"profile_generation"`
-	AgentUID              string          `json:"agent_uid,omitempty"`
-	AgentGeneration       int64           `json:"agent_generation,omitempty"`
-	EnvironmentUID        string          `json:"environment_uid,omitempty"`
-	EnvironmentGeneration int64           `json:"environment_generation,omitempty"`
-	TemplateSpec          string          `json:"template_spec,omitempty"`
-	TemplateName          string          `json:"template_name"`
-	TemplateUID           string          `json:"template_uid,omitempty"`
-	TemplateGeneration    int64           `json:"template_generation,omitempty"`
-	ContainerName         string          `json:"container_name"`
-	WorkingDirectory      string          `json:"working_directory"`
-	CredentialRef         SecretReference `json:"credential_ref"`
-	Review                string          `json:"review,omitempty"`
-	ContainerSize         string          `json:"container_size,omitempty"`
-	ProviderConfig        string          `json:"provider_config,omitempty"`
+	Pool                  *EnvironmentPool `json:"environment_pool,omitempty"`
+	QueueScope            string           `json:"queue_scope,omitempty"`
+	Provider              string           `json:"provider"`
+	Mode                  string           `json:"mode"`
+	Account               string           `json:"account"`
+	RuntimeScope          string           `json:"runtime_scope"`
+	AgentID               string           `json:"agent_id"`
+	AgentVersion          int64            `json:"agent_version"`
+	EnvironmentID         string           `json:"environment_id"`
+	ProfileName           string           `json:"profile_name"`
+	ProfileUID            string           `json:"profile_uid"`
+	ProfileGeneration     int64            `json:"profile_generation"`
+	AgentUID              string           `json:"agent_uid,omitempty"`
+	AgentGeneration       int64            `json:"agent_generation,omitempty"`
+	EnvironmentUID        string           `json:"environment_uid,omitempty"`
+	EnvironmentGeneration int64            `json:"environment_generation,omitempty"`
+	TemplateSpec          string           `json:"template_spec,omitempty"`
+	TemplateName          string           `json:"template_name"`
+	TemplateUID           string           `json:"template_uid,omitempty"`
+	TemplateGeneration    int64            `json:"template_generation,omitempty"`
+	ContainerName         string           `json:"container_name"`
+	WorkingDirectory      string           `json:"working_directory"`
+	CredentialRef         SecretReference  `json:"credential_ref"`
+	Review                string           `json:"review,omitempty"`
+	ContainerSize         string           `json:"container_size,omitempty"`
+	ProviderConfig        string           `json:"provider_config,omitempty"`
 }
 
 // Workflow freezes the declared output and accepted execution binding.

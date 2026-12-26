@@ -38,8 +38,6 @@ type Config struct {
 	Account         string
 	WorkspaceID     string
 	APIKey          string
-	EnvironmentID   string
-	EnvironmentKey  string
 	EnvironmentKeys map[string]string
 	RetiredWork     []task.RetiredWork
 	HTTPClient      *http.Client
@@ -82,19 +80,12 @@ func New(cfg Config) (*Client, error) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	environmentKeys := make(map[string]string, len(cfg.EnvironmentKeys)+1)
+	environmentKeys := make(map[string]string, len(cfg.EnvironmentKeys))
 	for id, key := range cfg.EnvironmentKeys {
 		if !nativeID.MatchString(id) || !validCredential(key) {
 			return nil, fmt.Errorf("%w: invalid anthropic environment credential configuration", task.ErrInvalid)
 		}
 		environmentKeys[id] = key
-	}
-	if cfg.EnvironmentID != "" || cfg.EnvironmentKey != "" {
-		if !nativeID.MatchString(cfg.EnvironmentID) || !validCredential(cfg.EnvironmentKey) ||
-			(environmentKeys[cfg.EnvironmentID] != "" && environmentKeys[cfg.EnvironmentID] != cfg.EnvironmentKey) {
-			return nil, fmt.Errorf("%w: invalid anthropic environment credential configuration", task.ErrInvalid)
-		}
-		environmentKeys[cfg.EnvironmentID] = cfg.EnvironmentKey
 	}
 	retiredWork, retiredScopes, err := validateRetiredWork(cfg.RetiredWork, environmentKeys)
 	if err != nil {

@@ -1,6 +1,9 @@
 {{- if .Release.IsUpgrade -}}
   {{- fail "This alpha requires a fresh installation. See docs/helm-installation.md" -}}
 {{- end -}}
+{{- if and (not .Values.storage.existingClaim) (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "mao-data") -}}
+  {{- fail "The mao-data claim already exists. Keep it for recovery and install in a fresh namespace." -}}
+{{- end -}}
 {{- $worker := .Values.worker -}}
 {{- range $volume := $worker.extraVolumes -}}
   {{- if has $volume.name (list "config" "data" "tmp") -}}{{ fail "extraVolumes cannot replace config, data or tmp" }}{{- end -}}

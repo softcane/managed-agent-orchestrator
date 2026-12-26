@@ -82,7 +82,7 @@ func TestPodRecoverySettlesOnlyOwnedUnansweredNativeCalls(t *testing.T) {
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	client, err := New(Config{BaseURL: server.URL, Account: "local", WorkspaceID: testWorkspace, APIKey: testAPIKey, EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey, HTTPClient: server.Client()})
+	client, err := New(Config{BaseURL: server.URL, Account: "local", WorkspaceID: testWorkspace, APIKey: testAPIKey, EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey}, HTTPClient: server.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -736,6 +736,7 @@ components:
       - temporal_workflow_id
       - graph
       - graph_revision
+      - deadline
       properties:
         workspace_retention:
           type: boolean

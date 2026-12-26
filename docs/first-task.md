@@ -117,12 +117,11 @@ k create configmap mao-config --from-file=config/first-task/providers.json \
   --from-literal=temporal-address=temporal:7233 --from-literal=temporal-namespace=default
 
 cat > "$WORK/values.yaml" <<YAML
-activeBuild: "$BUILD"
-workers:
-  "$BUILD":
-    image: "$IMAGE"
-    imagePullPolicy: Never
-    replicas: 1
+worker:
+  build: "$BUILD"
+  image: "$IMAGE"
+  imagePullPolicy: Never
+  replicas: 1
 storage: {className: standard, accessMode: ReadWriteOnce, size: 10Gi}
 YAML
 helm install mao charts/managed-agent-orchestrator --kube-context "$CONTEXT" \

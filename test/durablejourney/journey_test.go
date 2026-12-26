@@ -27,7 +27,7 @@ import (
 
 // TestDurableHTTPJourney uses real Temporal, encrypted artifacts, the public HTTP API,
 // native HTTP adapters, and deliberately scripted provider simulators. It proves
-// Git migration/recovery contracts and simulated provider sequencing.
+// Git recovery across restarts and simulated provider sequencing.
 func TestDurableHTTPJourney(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -53,7 +53,7 @@ func testClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Cleanup(server.Close)
 	client, err := New(Config{
 		BaseURL: server.URL, Account: "local", WorkspaceID: testWorkspace, APIKey: testAPIKey,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey, HTTPClient: server.Client(),
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey}, HTTPClient: server.Client(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -419,7 +419,7 @@ func TestTransportErrorRedactsSecretsWithoutRetry(t *testing.T) {
 	t.Parallel()
 	var calls int
 	client, err := New(Config{
-		Account: "local", APIKey: testAPIKey, EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey,
+		Account: "local", APIKey: testAPIKey, EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey},
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if r.Method == http.MethodGet {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(agentJSON)), Header: make(http.Header)}, nil
@@ -511,7 +511,7 @@ func TestNewRejectsRemotePlainHTTP(t *testing.T) {
 	t.Parallel()
 	cfg := Config{
 		BaseURL: "http://remote.example", Account: "local", APIKey: testAPIKey,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey,
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey},
 	}
 	if _, err := New(cfg); !errors.Is(err, task.ErrInvalid) {
 		t.Fatalf("base URL error=%v", err)
@@ -549,7 +549,7 @@ func TestAcceptedRuntimeScopeSurvivesKeyRotationAndRejectsDrift(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			restarted, err := New(Config{
 				BaseURL: tc.baseURL, Account: "local", WorkspaceID: tc.workspace,
-				APIKey: "rotated-test-api-key", EnvironmentID: testEnv, EnvironmentKey: "rotated-test-environment-key",
+				APIKey: "rotated-test-api-key", EnvironmentKeys: map[string]string{testEnv: "rotated-test-environment-key"},
 				HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 					t.Error("runtime scope validation attempted provider access")
 					return nil, errors.New("unexpected provider access")
@@ -613,7 +613,7 @@ func TestSelfHostedQueueScopeIsSharedAcrossAccountAliases(t *testing.T) {
 	})
 	alias, err := New(Config{
 		BaseURL: primary.baseURL + "/", Account: "alias", WorkspaceID: testWorkspace, APIKey: testAPIKey,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey,
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -648,7 +648,7 @@ func TestQueueScopeNormalizesEndpointAndExcludesCredentials(t *testing.T) {
 	t.Parallel()
 	cfg := Config{
 		BaseURL: "https://EXAMPLE.test:443/managed/", Account: "primary", WorkspaceID: testWorkspace,
-		APIKey: testAPIKey, EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey,
+		APIKey: testAPIKey, EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey},
 	}
 	first, err := New(cfg)
 	if err != nil {
@@ -657,7 +657,7 @@ func TestQueueScopeNormalizesEndpointAndExcludesCredentials(t *testing.T) {
 	cfg.BaseURL = "https://example.test/managed"
 	cfg.Account = "secondary"
 	cfg.APIKey = "rotated-api-key"
-	cfg.EnvironmentKey = "rotated-environment-key"
+	cfg.EnvironmentKeys[testEnv] = "rotated-environment-key"
 	second, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -692,7 +692,7 @@ func TestInferredWorkspaceRejectsKeyChangeBeforeCleanup(t *testing.T) {
 	t.Cleanup(server.Close)
 	cfg := Config{
 		BaseURL: server.URL, Account: "local", APIKey: testAPIKey,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey,
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey},
 	}
 	initial, err := New(cfg)
 	if err != nil {
@@ -730,7 +730,7 @@ func TestInferredWorkspaceRejectsKeyChangeBeforeCleanup(t *testing.T) {
 
 func TestNewRejectsControlCharactersInCredentials(t *testing.T) {
 	t.Parallel()
-	for _, field := range []string{"APIKey", "EnvironmentKey", "EnvironmentKeys"} {
+	for _, field := range []string{"APIKey", "EnvironmentKeys"} {
 		t.Run(field, func(t *testing.T) {
 			for _, control := range []byte{0, 1, 8, 11, 12, 31, 127} {
 				invalid := "fixture-" + string(control) + "-secret"
@@ -738,8 +738,6 @@ func TestNewRejectsControlCharactersInCredentials(t *testing.T) {
 				switch field {
 				case "APIKey":
 					cfg.APIKey = invalid
-				case "EnvironmentKey":
-					cfg.EnvironmentID, cfg.EnvironmentKey = "env_fixture", invalid
 				case "EnvironmentKeys":
 					cfg.EnvironmentKeys = map[string]string{"env_fixture": invalid}
 				}

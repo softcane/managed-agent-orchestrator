@@ -6,8 +6,7 @@ import (
 	"runtime/debug"
 )
 
-// buildVersion can be set by the release linker independently of Temporal's
-// pinned worker deployment ID.
+// Release images set buildVersion at link time and pin Temporal to that build.
 var buildVersion string
 
 func binaryVersion() string {

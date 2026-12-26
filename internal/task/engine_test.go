@@ -341,6 +341,7 @@ func TestPollEvidenceSurvivesRejectedResponseWithoutGrantingClaimAuthority(t *te
 		{name: "retired work response", observation: PollObservation{Received: true, WorkID: "prior-work", SessionID: "prior-session", EnvironmentID: "environment", State: "stopped", Acknowledged: true, Failure: "unexpected_state", HTTPStatus: 200}, claim: Claim{ID: "prior-work", SessionID: "prior-session", Secret: "must-not-persist"}, found: true, err: ErrUnknown, reason: "work_claim_outcome_unknown"},
 		{name: "HTTP error", observation: PollObservation{Failure: "http_error", HTTPStatus: 401}, err: errors.New("raw private provider diagnostic"), reason: "work_claim_outcome_unknown"},
 		{name: "foreign accepted candidate", observation: PollObservation{Received: true, WorkID: "foreign-work", SessionID: "foreign-session", EnvironmentID: "environment", State: "queued", SecretPresent: true, HTTPStatus: 200}, claim: Claim{ID: "foreign-work", SessionID: "foreign-session", Secret: "must-not-persist"}, found: true, reason: "unexpected_queued_session"},
+		{name: "matching session with wrong environment", observation: PollObservation{Received: true, WorkID: "work", SessionID: "session", EnvironmentID: "foreign", State: "queued", HTTPStatus: 200, SecretPresent: true}, claim: Claim{ID: "work", SessionID: "session", Secret: "fixture"}, found: true, reason: "work_claim_outcome_unknown"},
 		{name: "nonempty observation cannot mean empty queue", observation: PollObservation{Received: true, WorkID: "work", SessionID: "session", State: "queued", HTTPStatus: 200}, reason: "work_claim_outcome_unknown"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -377,6 +378,30 @@ func TestPollEvidenceSurvivesRejectedResponseWithoutGrantingClaimAuthority(t *te
 	}
 }
 
+func TestMissingPollObservationNeverAuthorizesWorkOrAnotherPoll(t *testing.T) {
+	for _, found := range []bool{false, true} {
+		record := executionRecord()
+		record.State, record.ClaimAttempted, record.Claim = Claiming, false, Claim{}
+		store := &testStore{record: record}
+		runtime := &observedClaimRuntime{testRuntime: &testRuntime{}, found: found}
+		if found {
+			runtime.claim = Claim{ID: "work", SessionID: record.SessionID, Secret: "fixture"}
+		}
+		engine, err := NewEngine(store, runtime, &testCompute{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := engine.AdvanceTemporal(t.Context(), record.Namespace, record.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if runtime.observedPolls != 1 || store.record.State != Held || store.record.Claim != (Claim{}) || !store.record.ClaimAttempted || len(store.record.ClaimPollHistory) != 0 {
+			t.Fatalf("missing evidence authorized a claim or retry (found=%t)", found)
+		}
+	}
+}
+
 func TestAcceptedPollEvidencePreservesClaimButEmptyQueueCanWait(t *testing.T) {
 	t.Parallel()
 	for _, found := range []bool{false, true} {
@@ -386,6 +411,7 @@ func TestAcceptedPollEvidencePreservesClaimButEmptyQueueCanWait(t *testing.T) {
 			record.State = Claiming
 			record.ClaimAttempted = false
 			record.Claim = Claim{}
+			record.Workflow.Binding.EnvironmentID = "environment"
 			store := &testStore{record: record}
 			runtime := &observedClaimRuntime{testRuntime: &testRuntime{}, found: found, observation: PollObservation{Received: true, HTTPStatus: 204, Failure: "empty"}}
 			if found {

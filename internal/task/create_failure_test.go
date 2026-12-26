@@ -122,10 +122,10 @@ func TestDefinitiveCreateFailurePermitsCancellation(t *testing.T) {
 func TestAmbiguousCreateFailureStillRequiresCleanupIdentity(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		failure SessionCreateFailure
-		err     error
-		restarted  bool
+		name      string
+		failure   SessionCreateFailure
+		err       error
+		restarted bool
 	}{
 		{name: "transport", failure: SessionCreateFailure{Stage: "dispatch", Category: "transport_error"}},
 		{name: "invalid success", failure: SessionCreateFailure{Stage: "verify_response", HTTPStatus: 200, Category: "ownership_unverified"}},

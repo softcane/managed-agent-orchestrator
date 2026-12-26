@@ -93,7 +93,7 @@ func TestEventHistoryResumesAndRefreshesTail(t *testing.T) {
 	resumed.Store(true)
 	second, err := New(Config{
 		BaseURL: first.baseURL, Account: first.account, APIKey: testAPIKey, WorkspaceID: testWorkspace,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey, History: store,
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey}, History: store,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,16 +110,10 @@ func TestEventHistoryResumesAndRefreshesTail(t *testing.T) {
 	}
 }
 
-func TestFiltersSavedExternalTools(t *testing.T) {
-	want := workflowTools()
-	agent := agentResource{Tools: []json.RawMessage{
-		json.RawMessage(`{"type":"custom","name":"workflow_action"}`),
-		json.RawMessage(`{"type":"custom","name":"workflow_actions"}`),
-		json.RawMessage(`{"type":"custom","name":"non_orchestrator"}`),
-	}}
-	filtered, err := mergeManagedTools(agent, want)
-	if err != nil || len(filtered) != len(want)+1 || string(filtered[0]) != string(agent.Tools[2]) {
-		t.Fatalf("saved tools = %s, error=%v", filtered, err)
+func TestUnknownSavedWorkflowToolIsRejected(t *testing.T) {
+	agent := agentResource{Tools: []json.RawMessage{json.RawMessage(`{"type":"custom","name":"workflow_unknown"}`)}}
+	if _, err := mergeManagedTools(agent, workflowTools()); !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("unsupported workflow tool accepted: %v", err)
 	}
 }
 

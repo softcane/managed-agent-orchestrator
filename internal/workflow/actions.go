@@ -162,12 +162,12 @@ func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, cal
 	if m.Workflow.CloseAfterResult && m.ResultID != "" && call.Name != "workflow_status" && call.Name != "workflow_read_message" {
 		return "", nil, errors.New("this one-shot assignment has already submitted its terminal result")
 	}
-		if e.Tools == nil {
-			return "", nil, errors.New("durable tool permissions are unavailable")
-		}
-		if err := e.Tools.Validate(ctx, *r, m, call); err != nil {
-			return "", nil, errors.New("durable tool permission denied")
-		}
+	if e.Tools == nil {
+		return "", nil, errors.New("durable tool permissions are unavailable")
+	}
+	if err := e.Tools.Validate(ctx, *r, m, call); err != nil {
+		return "", nil, errors.New("durable tool permission denied")
+	}
 	switch call.Name {
 	case "workflow_plan", "workflow_question", "workflow_review", "workflow_evidence":
 		content, err := e.Tools.HandleTool(ctx, r.Namespace, r.ID, m.ID, m.Attempt, id, call)

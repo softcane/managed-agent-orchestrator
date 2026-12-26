@@ -82,7 +82,7 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 	flags.BoolVar(&opts.retainInspectionResources, "retain-inspection-resources", false, "quiesce and retain task sessions and compute until an explicit HTTP cleanup command")
 	flags.StringVar(&opts.temporalAddress, "temporal-address", "127.0.0.1:7233", "private Temporal Service address")
 	flags.StringVar(&opts.temporalNamespace, "temporal-namespace", "default", "Temporal namespace")
-	flags.StringVar(&opts.temporalBuild, "temporal-build", "direct-git-v4", "pinned worker deployment build")
+	flags.StringVar(&opts.temporalBuild, "temporal-build", binaryVersion(), "expected worker build ID (must match --version)")
 	flags.StringVar(&opts.artifactRoot, "artifact-root", "/var/lib/mao/artifacts", "shared durable directory for encrypted Temporal payloads and final evidence")
 	flags.StringVar(&opts.repositoryRoot, "local-repository-root", "", "optional dedicated local fixture repository root")
 	flags.Func("git-allowed-host", "approved HTTPS Git host, optionally including port (repeatable; default github.com)", func(value string) error {
@@ -117,6 +117,9 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 
 	if !opts.enableExecution {
 		return opts, errors.New("orchestrator: --enable-provider-execution is required")
+	}
+	if opts.temporalBuild != binaryVersion() {
+		return opts, errors.New("orchestrator: --temporal-build must match --version")
 	}
 	if len(validation.IsDNS1123Label(opts.namespace)) != 0 || opts.reconcileInterval <= 0 {
 		return opts, errors.New("orchestrator: invalid task execution configuration (see --help)")

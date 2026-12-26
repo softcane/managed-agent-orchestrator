@@ -106,8 +106,8 @@ func (s *Client) query(ctx context.Context, ns, id string, req Request) (Respons
 	return response, nil
 }
 
-// readFinalOrLive uses final evidence for external reads. A Query on a closed
-// pinned run can require a worker for its retired deployment version.
+// readFinalOrLive serves archived results even when pollers are offline or
+// the closed workflow has passed its Temporal retention period.
 func (s *Client) readFinalOrLive(ctx context.Context, ns, id string, req Request) (Response, error) {
 	if ns != s.config.Namespace || id == "" {
 		return Response{}, task.ErrNotFound
@@ -347,7 +347,7 @@ func (s *Client) Save(ctx context.Context, r task.Record, rev int64) (task.Recor
 			return task.Record{}, task.ErrConflict
 		}
 		needsSecret := r.State == task.Launching || r.State == task.Running || r.State == task.Completed ||
-			r.State == task.Claiming && hasOriginalClaimSecretEvidence(r)
+			r.State == task.Claiming && task.HasClaimSecretEvidence(r)
 		if secret == "" && needsSecret {
 			return task.Record{}, task.ErrUnknown
 		}

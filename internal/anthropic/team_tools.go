@@ -83,9 +83,6 @@ func mergeManagedTools(agent agentResource, tools []customTool) ([]json.RawMessa
 		if json.Unmarshal(raw, &existing) != nil || existing.Type == "" {
 			return nil, fmt.Errorf("%w: anthropic agent tool could not be preserved", task.ErrInvalid)
 		}
-		if task.RetiredExternalTool(existing.Name) {
-			continue
-		}
 		if reserved[existing.Name] {
 			if existing.Type != "custom" {
 				return nil, fmt.Errorf("%w: anthropic agent tool has a conflicting reserved name", task.ErrInvalid)

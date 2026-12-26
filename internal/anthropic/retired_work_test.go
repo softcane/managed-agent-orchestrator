@@ -72,7 +72,7 @@ func TestVerifyRetiredClaimRequiresExactStoppedWorkAndAbsentSession(t *testing.T
 
 func retiredTestConfig() Config {
 	return Config{BaseURL: "http://127.0.0.1", Account: "local", WorkspaceID: testWorkspace, APIKey: testAPIKey,
-		EnvironmentID: testEnv, EnvironmentKey: testEnvironmentKey, EnvironmentKeys: map[string]string{"env_other": "fixture-other-key"}}
+		EnvironmentKeys: map[string]string{testEnv: testEnvironmentKey, "env_other": "fixture-other-key"}}
 }
 
 func TestRetiredWorkPolicyIsExactAndFrozenInRuntimeScope(t *testing.T) {
