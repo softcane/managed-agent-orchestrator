@@ -58,7 +58,7 @@ func TestVerifyRetiredClaimRequiresExactStoppedWorkAndAbsentSession(t *testing.T
 				}
 			})
 			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&binding)
 			verified, err := client.VerifyRetiredClaim(t.Context(), binding, task.Claim{ID: testWork, SessionID: testSession})
 			if verified != tc.verified || !errors.Is(err, tc.want) || (sessions.Load() > 0) != tc.sessionRead {
 				t.Fatalf("retired verification: verified=%v err=%v sessionReads=%d", verified, err, sessions.Load())
@@ -102,45 +102,41 @@ func TestRetiredWorkPolicyIsExactAndFrozenInRuntimeScope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, mode := range []string{"", task.SelfHosted} {
-				binding := testBinding()
-				binding.Mode = mode
-				binding.QueueScope = client.queueScope(testEnv)
-				binding.RuntimeScope = client.bindingScope(binding)
-				if binding.RuntimeScope == original.bindingScope(binding) || binding.RuntimeScope != reordered.bindingScope(binding) {
-					t.Fatal("retirement authority not frozen deterministically")
-				}
-				if client.queueScope(testEnv) != original.queueScope(testEnv) {
-					t.Fatal("retirement configuration changed exclusive queue identity")
-				}
-				if original.bindingScope(task.Binding{EnvironmentID: "env_other", Mode: mode}) != client.bindingScope(task.Binding{EnvironmentID: "env_other", Mode: mode}) {
-					t.Fatal("retirement configuration changed unrelated environment scope")
-				}
-				observation := task.PollObservation{Received: true, HTTPStatus: 200, EnvironmentID: testEnv, WorkID: testWork, SessionID: testSession, State: "stopped", Failure: "unexpected_state"}
-				if !client.KnownRetiredClaim(binding, observation) {
-					t.Fatal("exact configured retired item rejected")
-				}
-				for _, change := range []func(*task.PollObservation){
-					func(o *task.PollObservation) { o.EnvironmentID = "env_other" }, func(o *task.PollObservation) { o.WorkID = "work_other" },
-					func(o *task.PollObservation) { o.SessionID = "sesn_other" }, func(o *task.PollObservation) { o.Received = false },
-					func(o *task.PollObservation) { o.HTTPStatus = 0 }, func(o *task.PollObservation) { o.State = "active" },
-					func(o *task.PollObservation) { o.Failure = "transport_error" },
-				} {
-					changed := observation
-					change(&changed)
-					if client.KnownRetiredClaim(binding, changed) {
-						t.Fatal("retirement allowlist expanded beyond exact evidence")
-					}
-				}
-				stale := binding
-				stale.RuntimeScope = original.bindingScope(binding)
-				if client.KnownRetiredClaim(stale, observation) {
-					t.Fatal("new retirement authority applied to old accepted scope")
+			binding := testBinding()
+			client.bindTestScopes(&binding)
+			if binding.RuntimeScope == original.bindingScope(binding) || binding.RuntimeScope != reordered.bindingScope(binding) {
+				t.Fatal("retirement authority not frozen deterministically")
+			}
+			if client.queueScope(testEnv) != original.queueScope(testEnv) {
+				t.Fatal("retirement configuration changed exclusive queue identity")
+			}
+			other := task.Binding{EnvironmentID: "env_other", Mode: task.SelfHosted}
+			if original.bindingScope(other) != client.bindingScope(other) {
+				t.Fatal("retirement configuration changed unrelated environment scope")
+			}
+			observation := task.PollObservation{Received: true, HTTPStatus: 200, EnvironmentID: testEnv, WorkID: testWork, SessionID: testSession, State: "stopped", Failure: "unexpected_state"}
+			if !client.KnownRetiredClaim(binding, observation) {
+				t.Fatal("exact configured retired item rejected")
+			}
+			for _, change := range []func(*task.PollObservation){
+				func(o *task.PollObservation) { o.EnvironmentID = "env_other" }, func(o *task.PollObservation) { o.WorkID = "work_other" },
+				func(o *task.PollObservation) { o.SessionID = "sesn_other" }, func(o *task.PollObservation) { o.Received = false },
+				func(o *task.PollObservation) { o.HTTPStatus = 0 }, func(o *task.PollObservation) { o.State = "active" },
+				func(o *task.PollObservation) { o.Failure = "transport_error" },
+			} {
+				changed := observation
+				change(&changed)
+				if client.KnownRetiredClaim(binding, changed) {
+					t.Fatal("retirement allowlist expanded beyond exact evidence")
 				}
 			}
+			stale := binding
+			stale.RuntimeScope = original.bindingScope(binding)
+			if client.KnownRetiredClaim(stale, observation) {
+				t.Fatal("new retirement authority applied to old accepted scope")
+			}
+
 			config.RetiredWork[1].SessionID = "mutated-after-construction"
-			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
 			if !client.KnownRetiredClaim(binding, task.PollObservation{Received: true, HTTPStatus: 200, EnvironmentID: testEnv, WorkID: testWork, SessionID: testSession, State: "stopped", Failure: "unexpected_state"}) {
 				t.Fatal("caller mutated client retirement configuration")
 			}
@@ -179,7 +175,7 @@ func TestObserveClaimUsesExplicitReclaimDelay(t *testing.T) {
 		_, _ = io.WriteString(w, "null")
 	})
 	binding := testBinding()
-	binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&binding)
 	if _, found, _, err := client.ObserveClaim(t.Context(), binding); err != nil || found {
 		t.Fatalf("empty poll failed: %v", err)
 	}

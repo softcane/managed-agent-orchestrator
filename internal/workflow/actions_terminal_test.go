@@ -61,7 +61,7 @@ func terminalWorkerFixture() (Record, task.Record, Result, task.ToolCall) {
 	r.Members[0].Materialized = true
 	r.Members[0].State = task.Running
 	r.Members[0].SessionID = "lead-session"
-	worker := Member{ID: "worker", Role: "analyst", ExecutionID: executionID("worker", 1), Attempt: 1, Materialized: true, State: task.Running, SessionID: "worker-session", ResultID: "incomplete-result", Outcome: "incomplete", Workflow: task.Workflow{Role: "analyst", Binding: task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "shared-queue", TimeoutSeconds: 60}}}
+	worker := Member{ID: "worker", Role: "analyst", ExecutionID: executionID("worker", 1), Attempt: 1, Materialized: true, State: task.Running, SessionID: "worker-session", ResultID: "incomplete-result", Outcome: "incomplete", Workflow: task.Workflow{Role: "analyst", Binding: task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "shared-queue"}}}
 	r.Members = append(r.Members, worker, Member{ID: "sibling", Role: "analyst", ExecutionID: executionID("sibling", 1), Attempt: 1, State: task.Accepted, Workflow: worker.Workflow})
 	call := task.ToolCall{ID: "result-call", TurnID: "turn-1", Name: "workflow_result", Arguments: `{"complete_task":false,"outcome":"incomplete","outputs":[],"limitations":"Saved partial work; request a follow-up assignment."}`}
 	actionID := "action-" + hash([]string{r.ID, worker.ExecutionID, call.TurnID, call.ID})[:32]

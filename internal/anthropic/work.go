@@ -26,7 +26,6 @@ type workResource struct {
 	} `json:"data"`
 }
 
-var _ task.ClaimObserver = (*Client)(nil)
 var _ task.RetiredClaimPolicy = (*Client)(nil)
 var _ task.RetiredClaimInspector = (*Client)(nil)
 
@@ -160,15 +159,6 @@ func (c *Client) FindClaim(ctx context.Context, binding task.Binding, sessionID 
 		seenPages[*next] = true
 		query.Set("page", *next)
 	}
-}
-
-// Claim polls once. The task controller stores the item before acknowledging it.
-func (c *Client) Claim(ctx context.Context, binding task.Binding) (task.Claim, bool, error) {
-	claim, found, _, err := c.ObserveClaim(ctx, binding)
-	if err != nil {
-		return task.Claim{}, false, err
-	}
-	return claim, found, nil
 }
 
 // ObserveClaim polls once and preserves a safe description of a received work

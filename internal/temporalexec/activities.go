@@ -78,6 +78,11 @@ func Register(w worker.Worker, a *Activities, workflows, activities bool) {
 		w.RegisterWorkflowWithOptions(TaskWorkflow, workflow.RegisterOptions{Name: TaskWorkflowName, VersioningBehavior: workflow.VersioningBehaviorPinned})
 		w.RegisterWorkflowWithOptions(WorkItemWorkflow, workflow.RegisterOptions{Name: WorkWorkflowName, VersioningBehavior: workflow.VersioningBehaviorPinned})
 		if a != nil {
+			if pool, ok := a.Archive.(interface {
+				TryPoolQueue(context.Context, temporalstate.PoolRequest) (bool, error)
+			}); ok {
+				w.RegisterActivityWithOptions(pool.TryPoolQueue, activity.RegisterOptions{Name: temporalstate.PoolActivity})
+			}
 			if verifier, ok := a.Archive.(interface {
 				VerifyQueueRetirement(context.Context, temporalstate.RetirementLookup) (bool, error)
 			}); ok {

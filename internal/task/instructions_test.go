@@ -22,7 +22,6 @@ func TestTeamInstructionsUseApplicationResponseIDs(t *testing.T) {
 func TestCurrentContractAdvertisesRepositoryToolsWithoutExternalJobs(t *testing.T) {
 	t.Parallel()
 	workflow := Workflow{
-		ContractVersion: DeadlineContract,
 
 		Policy: &Policy{},
 	}

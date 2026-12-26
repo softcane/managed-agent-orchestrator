@@ -49,12 +49,9 @@ type multiAgentPolicy struct {
 
 // ValidateBinding checks provider account identity and the supported session policy.
 func (c *Client) ValidateBinding(binding task.Binding) error {
-	if binding.TimeoutSeconds != 0 {
-		return fmt.Errorf("%w: removed session timeout", task.ErrInvalid)
-	}
 	if binding.Provider != providerName || binding.Account != c.account ||
 		(binding.RuntimeScope != "" && binding.RuntimeScope != c.runtimeScope) ||
-		!nativeID.MatchString(binding.AgentID) || binding.AgentVersion != 0 || binding.BudgetUSDCents != 0 {
+		!nativeID.MatchString(binding.AgentID) || binding.AgentVersion != 0 {
 		return fmt.Errorf("%w: OpenAI binding or native cost policy is unsupported", task.ErrInvalid)
 	}
 	if binding.Review != "" && binding.Review != "none" && binding.Review != "auto_review" {
@@ -357,9 +354,9 @@ func (c *Client) cancelTurn(ctx context.Context, sessionID string) (bool, error)
 	return false, nil
 }
 
-// Claim is unused by OpenAI, whose sessions own their execution environment.
-func (c *Client) Claim(context.Context, task.Binding) (task.Claim, bool, error) {
-	return task.Claim{}, false, fmt.Errorf("%w: OpenAI session has no work queue", task.ErrInvalid)
+// ObserveClaim rejects queue operations because OpenAI sessions own their execution environment.
+func (c *Client) ObserveClaim(context.Context, task.Binding) (task.Claim, bool, task.PollObservation, error) {
+	return task.Claim{}, false, task.PollObservation{}, fmt.Errorf("%w: OpenAI session has no work queue", task.ErrInvalid)
 }
 
 // Acknowledge is unused by OpenAI.

@@ -1,14 +1,11 @@
 # One release per dedicated task namespace. Populate these before installation.
 # Build IDs must match the immutable image's --version output.
-activeBuild: ''
-workers: {}
+worker: {}
 # Example:
-# activeBuild: abc123
-# workers:
-#   abc123:
-#     image: ghcr.io/softcane/managed-agent-orchestrator/orchestrator@sha256:...
-#     replicas: 1
-# Add new builds without removing old entries; promote through worker-rollout.sh.
+# worker:
+#   build: abc123
+#   image: ghcr.io/softcane/managed-agent-orchestrator/orchestrator@sha256:...
+#   replicas: 1
 
 # Create mao-config and mao-secrets outside Helm. See docs/helm-installation.md.
 imagePullSecrets: []

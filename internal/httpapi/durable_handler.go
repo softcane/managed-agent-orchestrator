@@ -255,7 +255,7 @@ func durableGraphView(record workflow.Record) workflowResponse {
 		for alias, r := range m.Workflow.Repositories {
 			repositories[alias] = checkoutResponse{Access: r.Access, Branch: r.Branch, BaseCommit: r.BaseCommit}
 		}
-		b := m.Workflow.Binding
+		b := m.Workflow.Binding.ForRuntime(m.RuntimeEnvironmentID)
 		view.Members = append(view.Members, memberResponse{Repositories: repositories,
 			CreateFailure:     m.CreateFailure,
 			ResourcesRetained: m.ResourcesRetained, ClaimPollHistory: m.ClaimPollHistory, ClaimObservation: m.ClaimObservation, RecoveryCause: m.RecoveryCause, ExecutionID: m.ExecutionID, Attempt: m.Attempt, PriorExecutions: m.PriorExecutions, ID: m.ID, ParentMemberID: m.ParentMemberID, Role: m.Role, WorkKey: m.WorkKey, Provider: b.Provider, Account: b.Account,

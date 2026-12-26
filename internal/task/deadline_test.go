@@ -8,11 +8,11 @@ import (
 func TestDeadlineContractExecutionUsesOriginalTaskDeadline(t *testing.T) {
 	t.Parallel()
 	for _, expired := range []bool{false, true} {
-		t.Run(map[bool]string{false: "obsolete session deadline", true: "task expired"}[expired], func(t *testing.T) {
+		t.Run(map[bool]string{false: "active task", true: "task expired"}[expired], func(t *testing.T) {
 			r := executionRecord()
 			r.ExecutionBackend = "temporal"
-			r.Workflow.ContractVersion = DeadlineContract
-			r.Workflow.Binding.ContractVersion = DeadlineContract
+
+
 			r.Workflow.Binding.Mode = Hosted
 
 			if expired {
@@ -41,10 +41,11 @@ func TestDeadlineContractEmptyQueuePollingHasNoLifetimeCountQuota(t *testing.T) 
 	t.Parallel()
 	r := executionRecord()
 	r.ExecutionBackend = "temporal"
-	r.Workflow.ContractVersion = DeadlineContract
+
 	r.State = Claiming
 	r.Claim, r.ClaimAttempted = Claim{}, false
-	r.ClaimPollHistory = make([]PollObservation, MaxClaimPollHistory)
+	const previousPolls = 300
+	r.ClaimPollHistory = make([]PollObservation, previousPolls)
 	for i := range r.ClaimPollHistory {
 		r.ClaimPollHistory[i] = PollObservation{Received: true, HTTPStatus: 200, Failure: "empty"}
 	}
@@ -57,7 +58,7 @@ func TestDeadlineContractEmptyQueuePollingHasNoLifetimeCountQuota(t *testing.T) 
 	if err := engine.AdvanceTemporal(t.Context(), r.Namespace, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.claims != 1 || len(store.record.ClaimPollHistory) != MaxClaimPollHistory+1 || store.record.ClaimAttempted {
+	if runtime.claims != 1 || len(store.record.ClaimPollHistory) != previousPolls+1 || store.record.ClaimAttempted {
 		t.Fatal("verified empty queue receipt should permit another poll and remain retained")
 	}
 }

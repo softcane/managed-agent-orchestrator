@@ -80,7 +80,7 @@ func (g *httpJourneyGraph) StartTemporal(_ context.Context, ns, key, actor strin
 	g.actor = actor
 	g.record = workflow.Record{ID: "task-http-1", Namespace: ns, CreatedAt: now, CallerIdentity: actor}
 	g.store.mu.Lock()
-	g.store.tasks[ns+"/"+g.record.ID] = durable.Task{ID: g.record.ID, Namespace: ns, Backend: durable.Backend, Revision: 1, State: "running", DesiredState: durable.Running, ContractVersion: task.DeadlineContract, Deadline: now.Add(time.Hour), CreatedAt: now, Questions: []durable.Question{{ID: "question-1", Text: "Use the strict parser?", MemberID: "coordinator", CreatedAt: now}}}
+	g.store.tasks[ns+"/"+g.record.ID] = durable.Task{ID: g.record.ID, Namespace: ns, Backend: durable.Backend, Revision: 1, State: "running", DesiredState: durable.Running, Deadline: now.Add(time.Hour), CreatedAt: now, Questions: []durable.Question{{ID: "question-1", Text: "Use the strict parser?", MemberID: "coordinator", CreatedAt: now}}}
 	g.store.mu.Unlock()
 	return g.record, true, nil
 }

@@ -67,8 +67,7 @@ func queueRetirement(r task.Record) *QueueRetirement {
 		r.SessionID == "" || r.Claim.SessionID != r.SessionID || queueHeld(r) {
 		return nil
 	}
-	acknowledgedLegacy := r.ClaimObservation == nil && r.ClaimAcknowledged
-	if !task.ReceivedOwnedClaim(r) && !acknowledgedLegacy {
+	if !task.ReceivedOwnedClaim(r) {
 		return nil
 	}
 	authority := nativeQueueAuthorityDigest(r.Workflow.Binding)

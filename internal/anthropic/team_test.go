@@ -25,7 +25,6 @@ func TestHostedTeamLifecycle(t *testing.T) {
 	req := testCreate()
 	req.ParentTaskID = "task_parent"
 	req.Workflow.Binding.Mode = task.Hosted
-	req.Workflow.Binding.BudgetUSDCents = 0
 
 	req.Workflow.OutputKinds = map[string]string{"package": "patch", "summary": "text"}
 	var mu sync.Mutex
@@ -227,7 +226,7 @@ func TestHostedTeamLifecycle(t *testing.T) {
 	if err := client.SubmitReply(t.Context(), req, session.ID, forged); !errors.Is(err, task.ErrUnknown) {
 		t.Fatalf("altered provenance error=%v", err)
 	}
-	if _, _, err := client.Claim(t.Context(), binding); !errors.Is(err, task.ErrInvalid) {
+	if _, _, _, err := client.ObserveClaim(t.Context(), binding); !errors.Is(err, task.ErrInvalid) {
 		t.Fatalf("hosted queue error=%v", err)
 	}
 	mu.Lock()

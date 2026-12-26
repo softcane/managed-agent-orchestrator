@@ -187,16 +187,16 @@ func sameArguments(left, right []byte) bool {
 func (c *Client) SubmitReply(ctx context.Context, req task.CreateRequest, sessionID string, reply task.ToolReply) error {
 	session, err := c.getSession(ctx, req, sessionID)
 	if err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	if err := c.verifyReplyDispatch(ctx, session, reply); err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	success := !reply.IsError
 	event := inputEvent{Type: toolResultEvent, CallID: reply.Call.ID, TurnID: reply.Call.TurnID, Success: &success}
 	if reply.IsError {
 		if reply.Content == "" {
-			return task.ReplyNotDispatched(fmt.Errorf("%w: empty OpenAI function error", task.ErrInvalid))
+			return task.MutationNotDispatched(fmt.Errorf("%w: empty OpenAI function error", task.ErrInvalid))
 		}
 		event.Error = reply.Content
 	} else {

@@ -67,16 +67,14 @@ func preservesTransportRetirement(previous, next workflow.Record) bool {
 			replacement.RequiresResponse != before.RequiresResponse {
 			return false
 		}
-		if task.UsesTaskDeadline(next.Workflow.ContractVersion) {
-			origin := before.OriginDeliveryID
-			if origin == "" {
-				origin = before.ID
-			}
-			if replacement.OriginDeliveryID != origin {
-				return false
-			}
-			delete(replacementDeliveries, replacement.ID)
+		origin := before.OriginDeliveryID
+		if origin == "" {
+			origin = before.ID
 		}
+		if replacement.OriginDeliveryID != origin {
+			return false
+		}
+		delete(replacementDeliveries, replacement.ID)
 	}
 	for _, delivery := range replacementDeliveries {
 		if delivery.OriginDeliveryID != "" {
@@ -197,12 +195,6 @@ func validReplyDispatches(previous, next workflow.Record) bool {
 		if i < len(previous.Actions) {
 			before = previous.Actions[i]
 		}
-		if !task.UsesTaskDeadline(next.Workflow.ContractVersion) {
-			if action.ReplyDispatches != 0 || action.ReplyNotDispatched != 0 {
-				return false
-			}
-			continue
-		}
 		if i >= len(previous.Actions) && (action.ReplyAttempted || action.ReplyDispatches != 0 || action.ReplyNotDispatched != 0) {
 			return false
 		}
@@ -213,7 +205,6 @@ func validReplyDispatches(previous, next workflow.Record) bool {
 		}
 		switch {
 		case dispatches == 1:
-			// A legacy attempted bit without a numbered proof remains ambiguous.
 			if proofs != 0 || !action.ReplyAttempted || before.ReplyConfirmed || action.ReplyConfirmed || before.Retired || action.Retired ||
 				(before.ReplyAttempted && (before.ReplyDispatches == 0 || before.ReplyNotDispatched != before.ReplyDispatches)) {
 				return false
@@ -233,12 +224,6 @@ func validReplyDispatches(previous, next workflow.Record) bool {
 
 func validMessageDispatches(previous, next workflow.Record) bool {
 	for i, delivery := range next.Deliveries {
-		if !task.UsesTaskDeadline(next.Workflow.ContractVersion) {
-			if delivery.Dispatches != 0 || delivery.NotDispatched != 0 {
-				return false
-			}
-			continue
-		}
 		if i >= len(previous.Deliveries) {
 			if delivery.Attempted || delivery.Dispatches != 0 || delivery.NotDispatched != 0 {
 				return false
@@ -254,7 +239,6 @@ func validMessageDispatches(previous, next workflow.Record) bool {
 		transportRetired := before.Confirmed || delivery.Confirmed || before.SupersededBy != "" || delivery.SupersededBy != ""
 		switch {
 		case dispatches == 1:
-			// A historical attempted bit is not affirmative no-dispatch proof.
 			if proofs != 0 || !delivery.Attempted || delivery.RecipientExecutionID == "" || transportRetired ||
 				(before.Attempted && (before.Dispatches == 0 || before.NotDispatched != before.Dispatches)) {
 				return false
@@ -297,7 +281,7 @@ func sameExecutionRefs(before, after []workflow.ExecutionRef) bool {
 }
 
 func preservesProjectedPoll(previous, next workflow.Member) bool {
-	if len(next.ClaimPollHistory) < len(previous.ClaimPollHistory) || !task.UsesTaskDeadline(next.Workflow.ContractVersion) && len(next.ClaimPollHistory) > task.MaxClaimPollHistory ||
+	if len(next.ClaimPollHistory) < len(previous.ClaimPollHistory) ||
 		!slices.Equal(previous.ClaimPollHistory, next.ClaimPollHistory[:len(previous.ClaimPollHistory)]) {
 		return false
 	}

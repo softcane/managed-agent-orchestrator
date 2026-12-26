@@ -47,8 +47,7 @@ func TestDeadlineContractAdmissionRequiresTimeoutAndDoesNotAddDefaults(t *testin
 	t.Parallel()
 	store := &admissionStore{}
 	spec := task.Workflow{
-		ContractVersion: task.DeadlineContract,
-		Binding:         task.Binding{Mode: task.Hosted, ContractVersion: task.DeadlineContract},
+		Binding:         task.Binding{Mode: task.Hosted},
 		Policy:          &task.Policy{RequireIndependentReview: true},
 		OutputKinds:     map[string]string{"answer": "text"},
 	}
@@ -110,7 +109,7 @@ func TestNamedRepositoriesPinRealGitCommitsAndReplayWithoutRemote(t *testing.T) 
 		commits[name] = git(dir, "rev-parse", "HEAD")
 		inputs[name] = task.RepositoryInput{URL: dir, Ref: "main", Access: task.RepositoryWrite}
 	}
-	spec := task.Workflow{ContractVersion: task.DeadlineContract, Timeout: time.Hour, Binding: task.Binding{Mode: task.SelfHosted, ContractVersion: task.DeadlineContract}, Policy: &task.Policy{RequireIndependentReview: true}, OutputKinds: map[string]string{"answer": "text"}, Roles: []task.Role{{Name: "reviewer", ProfileName: "reviewer", OutputKinds: map[string]string{"verification": "text"}}}}
+	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.SelfHosted}, Policy: &task.Policy{RequireIndependentReview: true}, OutputKinds: map[string]string{"answer": "text"}, Roles: []task.Role{{Name: "reviewer", ProfileName: "reviewer", OutputKinds: map[string]string{"verification": "text"}}}}
 	store := &admissionStore{}
 	service := &Service{store: store, catalog: admissionCatalog{spec: spec}, runtime: fixtureRuntime{}, Repositories: &repository.Resolver{LocalRoot: root}}
 	input := task.Input{Checkout: []string{"research"}, Workflow: "team", Text: "Compare and explain these projects", Repositories: inputs, WorkBoard: &task.WorkBoard{Repository: "research"}}
@@ -166,7 +165,7 @@ func TestNamedRepositoriesPinRealGitCommitsAndReplayWithoutRemote(t *testing.T) 
 }
 
 func TestWritableHTTPSRepositoryRequiresCredentialBeforeRemoteAccess(t *testing.T) {
-	service := &Service{store: &admissionStore{}, catalog: admissionCatalog{spec: task.Workflow{ContractVersion: task.DeadlineContract, Timeout: time.Hour, OutputKinds: map[string]string{"answer": "text"}}}}
+	service := &Service{store: &admissionStore{}, catalog: admissionCatalog{spec: task.Workflow{Timeout: time.Hour, OutputKinds: map[string]string{"answer": "text"}}}}
 	input := task.Input{Checkout: []string{}, Workflow: "team", Text: "Publish findings", Repositories: map[string]task.RepositoryInput{"notes": {URL: "https://github.com/acme/notes.git", Ref: "main", Access: task.RepositoryWrite}}}
 	_, _, err := service.StartTemporal(t.Context(), "ns", "key", "caller", input)
 	if !errors.Is(err, task.ErrInvalid) || !strings.Contains(err.Error(), "credential_ref") {
@@ -181,7 +180,7 @@ func (admissionRepositories) Resolve(_ context.Context, _ string, r task.Reposit
 }
 
 func TestReadOnlyRepositoriesDoNotRequireCredentialsCheckoutsOrReviewerRole(t *testing.T) {
-	spec := task.Workflow{ContractVersion: task.DeadlineContract, Timeout: time.Hour, Binding: task.Binding{Mode: task.Hosted}, Policy: &task.Policy{RequireIndependentReview: false}, OutputKinds: map[string]string{"answer": "text"}}
+	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.Hosted}, Policy: &task.Policy{RequireIndependentReview: false}, OutputKinds: map[string]string{"answer": "text"}}
 	repos := make(map[string]task.RepositoryInput)
 	for i := range 17 {
 		repos[fmt.Sprintf("reference-%d", i)] = task.RepositoryInput{URL: "https://github.com/acme/reference.git", Ref: "main", Access: task.RepositoryRead}

@@ -51,6 +51,9 @@ type fixture struct {
 	rejectSession         atomic.Bool
 	hideCreatedSession    atomic.Bool
 	sessionCreates        atomic.Int32
+	createGate            atomic.Pointer[replyGate]
+	pollGate              atomic.Pointer[replyGate]
+	polls                 atomic.Int32
 	sessionLookups        atomic.Int32
 	staleClaim            atomic.Pointer[task.PollObservation]
 	retiredSessionPresent atomic.Pointer[string]
@@ -83,25 +86,23 @@ func newFixture(t *testing.T) *fixture {
 		f.evidence = t.TempDir()
 	}
 	must(t, os.MkdirAll(f.evidence, 0700))
-	key := sha256.Sum256([]byte("durable journey fixture key"))
-	codec, err := temporalpayload.New(key[:], filepath.Join(f.evidence, ns, "artifacts"))
-	must(t, err)
-	f.converter = codec
-	f.archive, err = temporalpayload.NewArchive(key[:], filepath.Join(f.evidence, ns, "artifacts"))
-	must(t, err)
-	f.catalog = fixtureCatalog{namespace: ns, claudeEnvironment: "fixture_self_hosted_" + ns}
 	f.repositoryRoot = t.TempDir()
 	f.workspaces = t.TempDir()
 	f.repositoryPaths = make(map[string]string)
 	f.baseCommits = make(map[string]string)
 	f.seedRepository("calculator", "1")
 	f.seedRepository("formatter", "2")
+	f.catalog = fixtureCatalog{namespace: ns, claudeEnvironment: "fixture_self_hosted_" + ns}
 	providerFixture := &sim.Simulator{EnvironmentID: f.catalog.claudeEnvironment}
 	f.provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/agents/sessions" {
 			switch r.Method {
 			case http.MethodPost:
 				f.sessionCreates.Add(1)
+				if gate := f.createGate.Swap(nil); gate != nil {
+					gate.delay(w, r, providerFixture)
+					return
+				}
 				if f.hideCreatedSession.Load() {
 					// The provider commits the session but loses the response.
 					providerFixture.ServeHTTP(httptest.NewRecorder(), r)
@@ -131,6 +132,11 @@ func newFixture(t *testing.T) *fixture {
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/environments/"+f.catalog.claudeEnvironment+"/work/poll" {
+			f.polls.Add(1)
+			if gate := f.pollGate.Swap(nil); gate != nil {
+				gate.delay(w, r, providerFixture)
+				return
+			}
 			if stale := f.staleClaim.Swap(nil); stale != nil {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -144,6 +150,18 @@ func newFixture(t *testing.T) *fixture {
 		providerFixture.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.provider.Close)
+	f.connect()
+	return f
+}
+
+func (f *fixture) connect() {
+	t, ctx, ns := f.t, f.ctx, f.namespace
+	key := sha256.Sum256([]byte("durable journey fixture key"))
+	codec, err := temporalpayload.New(key[:], filepath.Join(f.evidence, ns, "artifacts"))
+	must(t, err)
+	f.converter = codec
+	f.archive, err = temporalpayload.NewArchive(key[:], filepath.Join(f.evidence, ns, "artifacts"))
+	must(t, err)
 	c, err := client.DialContext(ctx, client.Options{HostPort: os.Getenv("TEMPORAL_ADDRESS"), DataConverter: codec, Logger: temporallog.NewStructuredLogger(slog.New(slog.NewTextHandler(io.Discard, nil)))})
 	must(t, err)
 	f.temporal = c
@@ -151,7 +169,6 @@ func newFixture(t *testing.T) *fixture {
 	f.workerOptions = temporalexec.Options{TaskQueue: ns, ActivityQueue: ns + "-activities", Deployment: ns, BuildID: "integration-v1"}
 	t.Cleanup(f.close)
 	f.restart()
-	return f
 }
 
 func (f *fixture) close() {
@@ -171,13 +188,13 @@ func (f *fixture) restart() {
 	f.close()
 	var err error
 	f.db = temporalstate.NewClient(f.temporal, temporalstate.Config{DataConverter: f.converter, Namespace: f.namespace, TaskQueue: f.workerOptions.TaskQueue, WorkflowName: temporalexec.TaskWorkflowName, Archive: f.archive, Input: func(state *temporalstate.State) any {
-		return temporalexec.TaskInput{State: state, Namespace: f.namespace, TaskID: state.Graph.ID, ContractVersion: state.Graph.Workflow.ContractVersion, ActivityQueue: f.workerOptions.ActivityQueue, PollInterval: 100 * time.Millisecond, RolloverAfter: 12}
+		return temporalexec.TaskInput{State: state, Namespace: f.namespace, TaskID: state.Graph.ID, ActivityQueue: f.workerOptions.ActivityQueue, PollInterval: 100 * time.Millisecond, RolloverAfter: 12}
 	}})
 	primary, err := openai.New(openai.Config{BaseURL: f.provider.URL, Account: "primary", APIKey: sim.OpenAIKey, HTTPClient: f.provider.Client()})
 	must(f.t, err)
 	review, err := openai.New(openai.Config{BaseURL: f.provider.URL, Account: "review", APIKey: sim.OpenAIKey + "-review", HTTPClient: f.provider.Client()})
 	must(f.t, err)
-	claude, err := anthropic.New(anthropic.Config{BaseURL: f.provider.URL, Account: "claude", APIKey: sim.ClaudeKey, HTTPClient: f.provider.Client(), EnvironmentKeys: map[string]string{f.catalog.claudeEnvironment: sim.ClaudeEnvironmentKey}})
+	claude, err := anthropic.New(anthropic.Config{BaseURL: f.provider.URL, Account: "claude", APIKey: sim.ClaudeKey, HTTPClient: f.provider.Client(), EnvironmentKeys: map[string]string{f.catalog.claudeEnvironment: sim.ClaudeEnvironmentKey, f.catalog.claudeEnvironment + "_standby": sim.ClaudeStandbyKey}})
 	must(f.t, err)
 	registry, err := provider.New([]provider.Account{{Provider: "openai", Name: "primary", Runtime: primary}, {Provider: "openai", Name: "review", Runtime: review}, {Provider: "anthropic", Name: "claude", Runtime: claude}})
 	must(f.t, err)
@@ -415,6 +432,7 @@ type localWorkspace struct {
 	provider              *httptest.Server
 	verificationConflicts chan string
 	dirtyAfterNativeStop  atomic.Pointer[string]
+	releases              atomic.Int32
 }
 
 func (w *localWorkspace) directory(execution string) string {
@@ -441,6 +459,7 @@ func (w *localWorkspace) Prepared(_ context.Context, r task.Record) (string, boo
 	return r.ID, w.released(r.ID), nil
 }
 func (w *localWorkspace) Release(ctx context.Context, r task.Record) error {
+	w.releases.Add(1)
 	if r.Workflow.Binding.Provider == "anthropic" {
 		raw, err := json.Marshal(map[string]string{"session": r.SessionID})
 		if err != nil {
@@ -488,17 +507,21 @@ func (w *localWorkspace) CurrentCommit(ctx context.Context, r task.Record, alias
 type fixtureCatalog struct{ namespace, claudeEnvironment string }
 
 func (c fixtureCatalog) Resolve(_ context.Context, namespace, name string) (task.Workflow, error) {
-	if namespace != c.namespace || name != "repository-team" {
+	if namespace != c.namespace || (name != "repository-team" && name != "pooled-team") {
 		return task.Workflow{}, task.ErrNotFound
 	}
 	coordinator, _ := c.ResolveProfile(context.Background(), namespace, "coordinator")
+	worker := "worker"
+	if name == "pooled-team" {
+		worker = "pooled-worker"
+	}
 	return task.Workflow{
-		Name: name, UID: "fixture-template", Generation: 1, ContractVersion: task.DeadlineContract,
+		Name: name, UID: "fixture-template", Generation: 1,
 		Timeout: 10 * time.Minute, Binding: coordinator,
 		Policy:      &task.Policy{RequireSavedPlan: true, RequireIndependentReview: true},
 		OutputKinds: map[string]string{"brief": "text"},
 		Roles: []task.Role{
-			{Name: "worker", ProfileName: "worker", OutputKinds: map[string]string{"finding": "text"}, CloseAfterResult: true},
+			{Name: "worker", ProfileName: worker, OutputKinds: map[string]string{"finding": "text"}, CloseAfterResult: true},
 			{Name: "tester", ProfileName: "worker", OutputKinds: map[string]string{"tests": "text"}, DependsOn: []string{"worker"}, CloseAfterResult: true},
 			{Name: "reviewer", ProfileName: "reviewer", OutputKinds: map[string]string{"review": "text"}, DependsOn: []string{"worker", "tester"}, CloseAfterResult: true},
 			{Name: "documentation", ProfileName: "worker", OutputKinds: map[string]string{"notes": "text"}, DependsOn: []string{"worker"}, CloseAfterResult: true},
@@ -510,14 +533,14 @@ func (c fixtureCatalog) ResolveProfile(_ context.Context, namespace, name string
 	if namespace != c.namespace {
 		return task.Binding{}, task.ErrNotFound
 	}
-	b := task.Binding{Mode: task.SelfHosted, ProfileName: name, ProfileUID: "fixture-" + name, ProfileGeneration: 1, ContractVersion: task.DeadlineContract}
+	b := task.Binding{Mode: task.SelfHosted, ProfileName: name, ProfileUID: "fixture-" + name, ProfileGeneration: 1}
 	switch name {
 	case "coordinator":
 		b.Provider = "openai"
 		b.Account = "primary"
 		b.AgentID = "openai_coordinator"
 		b.EnvironmentID = "template_coordinator"
-	case "worker":
+	case "worker", "pooled-worker":
 		b.Provider = "anthropic"
 		b.Account = "claude"
 		b.AgentID = "claude_worker"
@@ -544,6 +567,12 @@ func (c fixtureCatalog) FreezeCompute(_ context.Context, namespace string, bindi
 	binding.ContainerName = "fixture"
 	binding.WorkingDirectory = "/fixture"
 	binding.CredentialRef = task.SecretReference{Name: "fixture-connector", Key: "key"}
+	if binding.ProfileName == "pooled-worker" {
+		spare := binding.PoolEntry()
+		spare.ID += "_standby"
+		spare.CredentialRef.Name = "fixture-standby"
+		binding.Pool = &task.EnvironmentPool{Entries: []task.PoolEntry{binding.PoolEntry(), spare}}
+	}
 	return binding, nil
 }
 

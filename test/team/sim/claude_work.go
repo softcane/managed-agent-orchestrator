@@ -10,7 +10,9 @@ const (
 	ClaudeEnvironment = "fixture_self_hosted"
 	// ClaudeEnvironmentKey authenticates work mutations in the fixture queue.
 	ClaudeEnvironmentKey = "fixture-claude-environment-key"
-	claudeTimestamp      = "2026-01-01T00:00:00Z"
+	// ClaudeStandbyKey is distinct so crossing queue credentials fails the test.
+	ClaudeStandbyKey = "fixture-standby-key"
+	claudeTimestamp  = "2026-01-01T00:00:00Z"
 )
 
 // ClaudeWorkSecret is a fixture-only credential unique to a simulated session.
@@ -23,16 +25,23 @@ func (s *Simulator) claudeEnvironment() string {
 	return ClaudeEnvironment
 }
 
-func (s *Simulator) claudeWorkPath() string {
-	return "/v1/environments/" + s.claudeEnvironment() + "/work"
+func (s *Simulator) environmentKey(id string) string {
+	switch id {
+	case s.claudeEnvironment():
+		return ClaudeEnvironmentKey
+	case s.claudeEnvironment() + "_standby":
+		return ClaudeStandbyKey
+	default:
+		return ""
+	}
 }
 
-func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, s.claudeWorkPath())
+func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request, environment, path string) {
+	key := s.environmentKey(environment)
 	auth := r.Header.Get("Authorization")
-	if path == "/poll" && r.Method == http.MethodGet && auth == "Bearer "+ClaudeEnvironmentKey {
+	if path == "/poll" && r.Method == http.MethodGet && auth == "Bearer "+key {
 		for _, session := range s.sessions {
-			if !s.isClaudeWork(session) || session.Deleted || session.workPolled {
+			if session.resource["environment_id"] != environment || session.Deleted || session.workPolled {
 				continue
 			}
 			session.workPolled, session.workState = true, "queued"
@@ -44,10 +53,10 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, nil)
 		return
 	}
-	if path == "" && r.Method == http.MethodGet && auth == "Bearer "+ClaudeEnvironmentKey {
+	if path == "" && r.Method == http.MethodGet && auth == "Bearer "+key {
 		var records = make([]map[string]any, 0)
 		for _, session := range s.sessions {
-			if s.isClaudeWork(session) && session.workPolled {
+			if session.resource["environment_id"] == environment && session.workPolled {
 				records = append(records, session.claudeWorkView())
 			}
 		}
@@ -56,17 +65,17 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request) {
 	}
 	id, endpoint, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	session := s.session(strings.TrimPrefix(id, "work_"))
-	if session == nil || id != "work_"+session.ID || !s.isClaudeWork(session) || !session.workPolled {
+	if session == nil || id != "work_"+session.ID || session.resource["environment_id"] != environment || !session.workPolled {
 		http.NotFound(w, r)
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && endpoint == "" && auth == "Bearer "+ClaudeKey:
 		writeJSON(w, session.claudeWorkView())
-	case r.Method == http.MethodPost && endpoint == "ack" && auth == "Bearer "+ClaudeEnvironmentKey && session.workState == "queued":
+	case r.Method == http.MethodPost && endpoint == "ack" && auth == "Bearer "+key && session.workState == "queued":
 		session.workState = "starting"
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodPost && endpoint == "stop" && auth == "Bearer "+ClaudeEnvironmentKey:
+	case r.Method == http.MethodPost && endpoint == "stop" && auth == "Bearer "+key:
 		session.workState = "stopped"
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -75,7 +84,8 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Simulator) isClaudeWork(session *Session) bool {
-	return session.Provider == "anthropic" && session.resource["environment_id"] == s.claudeEnvironment()
+	id, _ := session.resource["environment_id"].(string)
+	return session.Provider == "anthropic" && s.environmentKey(id) != ""
 }
 
 func (s *Session) claudeWorkView() map[string]any {

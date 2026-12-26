@@ -127,7 +127,7 @@ func TestInspectionReplacementRetiresExactVerifiedPredecessor(t *testing.T) {
 	record := executionRecord()
 	record.ExecutionBackend = "temporal"
 	record.Workflow.InspectionRetention = true
-	record.Workflow.ContractVersion = DeadlineContract
+
 	record.Workflow.Binding.EnvironmentID = "environment"
 	record.SessionID = "new-session"
 	record.Claim = Claim{}

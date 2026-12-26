@@ -38,7 +38,7 @@ func TestObserveClaimPreservesSafeRejectedWorkEvidence(t *testing.T) {
 				_, _ = io.WriteString(w, workJSON(tc.state, tc.acknowledged, "", sensitive))
 			})
 			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&binding)
 			claim, found, observation, err := client.ObserveClaim(t.Context(), binding)
 			if !errors.Is(err, task.ErrUnknown) || !found || polls.Load() != 1 ||
 				claim != (task.Claim{ID: testWork, SessionID: testSession}) || !observation.Received ||
@@ -96,7 +96,7 @@ func TestObserveClaimCapturesLostResponseAndHTTPFailuresWithoutRetry(t *testing.
 				_, _ = io.WriteString(w, `{"secret":"do-not-expose-provider-body",`)
 			})
 			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&binding)
 			claim, found, observation, err := client.ObserveClaim(t.Context(), binding)
 			if !errors.Is(err, task.ErrUnknown) || found || claim != (task.Claim{}) || polls.Load() != 1 ||
 				observation != (task.PollObservation{Failure: tc.failure, HTTPStatus: tc.status}) {
@@ -122,7 +122,7 @@ func TestObserveClaimEmptyPollPreservesDefinitiveEmptyResponse(t *testing.T) {
 				}
 			})
 			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&binding)
 			claim, found, observation, err := client.ObserveClaim(t.Context(), binding)
 			if err != nil || found || claim != (task.Claim{}) || observation != (task.PollObservation{Received: true, HTTPStatus: status, Failure: "empty"}) {
 				t.Fatalf("empty queue response evidence was lost: found=%v err=%v", found, err)
@@ -170,7 +170,7 @@ func TestFindClaimInspectsCompleteQueueWithSeparateCredentials(t *testing.T) {
 		}
 	})
 	binding := testBinding()
-	binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&binding)
 	claim, found, err := client.FindClaim(t.Context(), binding, testSession)
 	if err != nil || !found || claim != (task.Claim{ID: testWork, SessionID: testSession}) || confirmCalls.Load() != 1 {
 		t.Fatalf("cleanup identity inspection failed: found=%v err=%v", found, err)
@@ -234,7 +234,7 @@ func TestFindClaimRejectsAmbiguousMalformedAndIncompleteEvidence(t *testing.T) {
 				}
 			})
 			binding := testBinding()
-			binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&binding)
 			claim, found, err := client.FindClaim(t.Context(), binding, testSession)
 			if !errors.Is(err, tc.want) || found != tc.found || claim != (task.Claim{}) {
 				t.Fatalf("unexpected cleanup inspection: found=%v err=%v", found, err)
@@ -253,7 +253,7 @@ func TestFindClaimRejectsInvalidScope(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"data":[],"next_page":%q}`, strconv.Itoa(int(calls.Add(1))))
 	})
 	binding := testBinding()
-	binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&binding)
 	if _, _, err := client.FindClaim(t.Context(), binding, "../session"); !errors.Is(err, task.ErrInvalid) {
 		t.Fatalf("invalid session accepted: %v", err)
 	}

@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-for tool in docker go git helm kind kubectl python3 openssl temporal jq yq; do
+for tool in docker go git helm kind kubectl python3 openssl jq yq; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mao-chart.XXXXXX")
@@ -13,7 +13,7 @@ mkdir -p "$evidence"
 evidence=$(cd "$evidence" && pwd)
 export KUBECONFIG="$scratch/kubeconfig"
 export MAO_CHART_CONTEXT="kind-$cluster" MAO_CHART_NAMESPACE=chart-test MAO_CHART_EVIDENCE="$evidence"
-export MAO_CHART_IMAGE_V1="$cluster:v1" MAO_CHART_IMAGE_V2="$cluster:v2" MAO_CHART_SIM_IMAGE="$cluster:sim"
+export MAO_CHART_IMAGE="$cluster:v1" MAO_CHART_SIM_IMAGE="$cluster:sim"
 owned=false
 images=("")
 cleanup() {
@@ -23,10 +23,8 @@ cleanup() {
   if [[ "$owned" == true ]]; then
     kubectl --context "$MAO_CHART_CONTEXT" -n chart-test get pods,deployments,pvc -o wide > "$evidence/final-resources.txt" 2>&1 || true
     kubectl --context "$MAO_CHART_CONTEXT" -n chart-test get events --sort-by=.lastTimestamp > "$evidence/events.txt" 2>&1 || true
-    for build in v1 v2; do
-      for container in orchestrator provider; do
-        kubectl --context "$MAO_CHART_CONTEXT" -n chart-test logs "deployment/mao-$build" -c "$container" > "$evidence/$build-$container.log" 2>&1 || true
-      done
+    for container in orchestrator provider; do
+      kubectl --context "$MAO_CHART_CONTEXT" -n chart-test logs deployment/mao-v1 -c "$container" > "$evidence/v1-$container.log" 2>&1 || true
     done
     kubectl --context "$MAO_CHART_CONTEXT" -n chart-test logs deployment/temporal > "$evidence/temporal-runtime.log" 2>&1 || true
     kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" > "$evidence/cluster-cleanup.log" 2>&1 || clean=false
@@ -70,13 +68,11 @@ COPY --chmod=0555 simulator /simulator
 USER 65532:65532
 ENTRYPOINT ["/simulator"]
 DOCKER
-for image in "$MAO_CHART_IMAGE_V1" "$MAO_CHART_IMAGE_V2" "$MAO_CHART_SIM_IMAGE"; do
+for image in "$MAO_CHART_IMAGE" "$MAO_CHART_SIM_IMAGE"; do
   if docker image inspect "$image" >/dev/null 2>&1; then echo 'Image tag already exists' >&2; exit 1; fi
 done
-images=("$MAO_CHART_IMAGE_V1" "$MAO_CHART_IMAGE_V2" "$MAO_CHART_SIM_IMAGE")
-for build in v1 v2; do
-  docker build --build-arg "BUILD_VERSION=$build" -t "$cluster:$build" . > "$evidence/build-$build.log" 2>&1
-done
+images=("$MAO_CHART_IMAGE" "$MAO_CHART_SIM_IMAGE")
+docker build --build-arg BUILD_VERSION=v1 -t "$MAO_CHART_IMAGE" . > "$evidence/build-v1.log" 2>&1
 docker build -t "$MAO_CHART_SIM_IMAGE" "$scratch/image" > "$evidence/build-simulator.log" 2>&1
 kind load docker-image "${images[@]}" --name "$cluster" > "$evidence/images-load.log" 2>&1
 k create secret tls fixture-tls --cert="$scratch/tls.crt" --key="$scratch/tls.key"

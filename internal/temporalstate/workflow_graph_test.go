@@ -98,7 +98,6 @@ func TestReplyDispatchLedgerRequiresProofBeforeRetry(t *testing.T) {
 	t.Parallel()
 	record := func(attempted bool, dispatches, proofs int64) workflow.Record {
 		return workflow.Record{
-			Workflow: task.Workflow{ContractVersion: task.DeadlineContract},
 			Actions: []workflow.Action{{ID: "reply", ReplyAttempted: attempted,
 				ReplyDispatches: dispatches, ReplyNotDispatched: proofs}},
 		}
@@ -107,7 +106,7 @@ func TestReplyDispatchLedgerRequiresProofBeforeRetry(t *testing.T) {
 	dispatch := record(true, 1, 0)
 	proved := record(true, 1, 1)
 	retry := record(true, 2, 1)
-	legacyAmbiguous := record(true, 0, 0)
+	unnumbered := record(true, 0, 0)
 	for _, tc := range []struct {
 		name           string
 		previous, next workflow.Record
@@ -122,8 +121,8 @@ func TestReplyDispatchLedgerRequiresProofBeforeRetry(t *testing.T) {
 		{"intent and proof same write", fresh, proved, false},
 		{"clear attempted bit", dispatch, fresh, false},
 		{"clear proof", proved, dispatch, false},
-		{"infer proof for historical ambiguity", legacyAmbiguous, proved, false},
-		{"retry historical ambiguity", legacyAmbiguous, dispatch, false},
+		{"infer proof for unnumbered attempt", unnumbered, proved, false},
+		{"retry unnumbered attempt", unnumbered, dispatch, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if allowed := preservesWorkflowGraph(tc.previous, tc.next); allowed != tc.allowed {

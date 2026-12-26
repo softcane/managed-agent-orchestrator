@@ -78,7 +78,7 @@ func (c *Catalog) readWorkflow(ctx context.Context, namespace, name string) (cat
 	}
 	return workflow.Spec, task.Workflow{
 		Name: workflow.Name, UID: string(workflow.UID), Generation: workflow.Generation,
-		ContractVersion: task.DeadlineContract, Timeout: timeout,
+		Timeout: timeout,
 	}, nil
 }
 
@@ -100,11 +100,11 @@ func parseRoleSpec(spec catalogv1.CoordinatorSpec) (map[string]string, error) {
 
 func outputKindValue(kind catalogv1.OutputKind) (string, bool) {
 	switch kind {
-	case "Text", "text":
+	case "Text":
 		return "text", true
-	case "JSON", "json":
+	case "JSON":
 		return "json", true
-	case "Patch", "patch":
+	case "Patch":
 		return "patch", true
 	default:
 		return "", false
@@ -223,6 +223,31 @@ func (c *Catalog) ResolveProfile(ctx context.Context, namespace, name string) (t
 	binding.EnvironmentID = environmentSource
 	binding.AgentUID, binding.AgentGeneration = string(agent.GetUID()), agent.GetGeneration()
 	binding.EnvironmentUID, binding.EnvironmentGeneration = string(environment.GetUID()), environment.GetGeneration()
+	if len(profile.Spec.EnvironmentPool) > 0 {
+		if binding.Provider != anthropicProvider || !task.IsSelfHosted(binding) || len(profile.Spec.EnvironmentPool) > 7 {
+			return task.Binding{}, fmt.Errorf("%w: environmentPool requires self-hosted Anthropic and at most seven standbys", task.ErrInvalid)
+		}
+		pool := &task.EnvironmentPool{Entries: []task.PoolEntry{binding.PoolEntry()}}
+		for _, candidate := range profile.Spec.EnvironmentPool {
+			var env catalogv1.Environment
+			if err := c.read(ctx, namespace, candidate.EnvironmentRef.Name, "pool environment", &env); err != nil {
+				return task.Binding{}, err
+			}
+			id, err := resolveSource(env.Spec, true)
+			provider, _ := providerID(env.Spec.Provider)
+			ref := task.SecretReference(candidate.CredentialRef)
+			if err != nil || provider != anthropicProvider || id == "" || len(validation.IsDNS1123Subdomain(ref.Name)) != 0 || len(validation.IsConfigMapKey(ref.Key)) != 0 {
+				return task.Binding{}, fmt.Errorf("%w: invalid environmentPool entry", task.ErrInvalid)
+			}
+			for _, prior := range pool.Entries {
+				if prior.ID == id || prior.CredentialRef == ref {
+					return task.Binding{}, fmt.Errorf("%w: duplicate native environment or credential reference", task.ErrInvalid)
+				}
+			}
+			pool.Entries = append(pool.Entries, task.PoolEntry{ID: id, UID: string(env.UID), Generation: env.Generation, CredentialRef: ref})
+		}
+		binding.Pool = pool
+	}
 	if task.IsSelfHosted(binding) {
 		return c.FreezeCompute(ctx, namespace, binding)
 	}
@@ -256,7 +281,6 @@ func profileBinding(profile *catalogv1.Profile) (task.Binding, error) {
 	binding := task.Binding{
 		Mode: mode, Account: spec.Account, Review: review, ContainerSize: containerSize,
 		ProfileName: profile.Name, ProfileUID: string(profile.UID), ProfileGeneration: profile.Generation,
-		ContractVersion: task.DeadlineContract,
 	}
 	if sandbox := spec.Sandbox; sandbox != nil {
 		dir := sandbox.WorkingDirectory
@@ -280,9 +304,9 @@ func reviewValue(value string) (string, bool) {
 	switch value {
 	case "":
 		return "", true
-	case "None", "none":
+	case "None":
 		return "none", true
-	case "AutoReview", "auto_review":
+	case "AutoReview":
 		return "auto_review", true
 	default:
 		return "", false
@@ -293,11 +317,11 @@ func containerSizeValue(value string) (string, bool) {
 	switch value {
 	case "":
 		return "", true
-	case "Small", "small":
+	case "Small":
 		return "small", true
-	case "Medium", "medium":
+	case "Medium":
 		return "medium", true
-	case "Large", "large":
+	case "Large":
 		return "large", true
 	default:
 		return "", false

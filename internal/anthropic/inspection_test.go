@@ -64,7 +64,7 @@ func TestInspectionInterruptsAndWaitsForGracefulWorkStop(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	claim := task.Claim{ID: testWork, SessionID: testSession}
 	foreignWork.Store(true)
 	if err := client.Quiesce(t.Context(), req, testSession, claim); !errors.Is(err, task.ErrUnknown) || interrupted.Load() {

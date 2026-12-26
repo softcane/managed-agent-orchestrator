@@ -24,6 +24,7 @@ import (
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
+	"github.com/softcane/managed-agent-orchestrator/test/formal"
 	"github.com/softcane/managed-agent-orchestrator/test/team/sim"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
@@ -59,82 +60,62 @@ func TestOperationalJourney(t *testing.T) {
 	j.request(j.api, http.MethodGet, "/healthz", "", nil, http.StatusOK)
 	j.request(j.api, http.MethodGet, "/readyz", "", nil, http.StatusOK)
 	j.verifyBinaryBuild("v1")
-	oldID, receipt := j.submit("before-upgrade")
+	taskID, receipt := j.submit("restart-question")
 	j.save("submitted-v1.json", json.RawMessage(receipt))
-	old := j.running(oldID, 1)
-	oldPodUID := j.verifySandbox(old)
-	j.verifyNetwork(old)
-	j.waitBuild(oldID, "v1")
-	j.plan(old)
-	oldCommit := j.pushRepair(old, false)
-	j.save("commit-v1.json", oldCommit)
-	j.inject(old, "ask-scope", "workflow_question", map[string]any{
-		"text": "May the calculation use the narrower scope?", "work_item_ids": []string{old.ID},
+	initial := j.running(taskID, 1)
+	sandboxUID := j.verifySandbox(initial)
+	j.verifyNetwork(initial)
+	j.waitBuild(taskID, "v1")
+	j.plan(initial)
+	commit := j.pushRepair(initial, false)
+	j.save("commit-v1.json", commit)
+	j.inject(initial, "ask-scope", "workflow_question", map[string]any{
+		"text": "May the calculation use the narrower scope?", "work_item_ids": []string{initial.ID},
 	})
 	var question durable.Question
 	j.until("question visible through HTTP", func() bool {
-		view, ok := j.observe(oldID)
+		view, ok := j.observe(taskID)
 		if !ok || len(view.Questions) != 1 {
 			return false
 		}
 		question = view.Questions[0]
 		return question.CommandID == ""
 	})
-	pending, _ := j.observe(oldID)
+	pending, _ := j.observe(taskID)
 	before := j.stats()
 
-	v1UID, newV1UID := j.restart("v1")
-	restored := j.task(oldID)
+	beforeUID, afterUID := j.restart("v1")
+	restored := j.task(taskID)
 	if restored.TemporalWorkflowID != pending.TemporalWorkflowID || !restored.Deadline.Equal(pending.Deadline) ||
 		len(restored.Questions) != 1 || restored.Questions[0].ID != question.ID ||
 		restored.Questions[0].CommandID != "" || j.stats().Creates != before.Creates {
 		t.Fatal("identity, deadline or pending question was not preserved through Pod restart")
 	}
-	_, replay := j.submit("before-upgrade")
+	_, replay := j.submit("restart-question")
 	if !bytes.Equal(receipt, replay) {
 		t.Fatal("submission replay changed the original receipt across restart")
 	}
 
-	j.installV2()
-	freshID, _ := j.submit("after-upgrade")
-	fresh := j.running(freshID, 1)
-	j.verifySandbox(fresh)
-	j.waitBuild(freshID, "v2")
-	j.waitBuild(oldID, "v1")
-	j.verifyRetirementGuard()
-	j.plan(fresh)
-	freshCommit := j.pushRepair(fresh, false)
-	j.save("commit-v2.json", freshCommit)
-	freshResult := j.finish(freshID, fresh, freshCommit)
-	j.save("result-v2.json", json.RawMessage(freshResult))
-	j.waitCleanup(fresh)
-
 	answer := durable.CommandInput{Kind: "answer", QuestionID: question.ID, Text: "Use the narrower scope."}
-	original := j.command(oldID, "answer", answer)
-	if replay := j.command(oldID, "answer", answer); !bytes.Equal(original, replay) {
+	original := j.command(taskID, "answer", answer)
+	if replay := j.command(taskID, "answer", answer); !bytes.Equal(original, replay) {
 		t.Fatal("answer receipt changed on exact replay")
 	}
-	oldAnswer := j.task(oldID).Questions[0]
-	if oldAnswer.ID != question.ID || oldAnswer.AnsweredBy != "external" {
-		t.Fatalf("durable answer did not correlate with the original question: %+v", oldAnswer)
+	answered := j.task(taskID).Questions[0]
+	if answered.ID != question.ID || answered.AnsweredBy != "external" {
+		t.Fatalf("durable answer did not correlate with the original question: %+v", answered)
 	}
-	j.verifyAppliedAnswerBuild(oldID)
-	oldCurrent := j.runningAtLeast(oldID, 1)
-	j.verifySandbox(oldCurrent)
+	current := j.runningAtLeast(taskID, 1)
+	j.verifySandbox(current)
 	// The fixture injects its first resumed turn after the connector has
 	// actually started. The adapter uses that turn as connection evidence.
-	j.inject(oldCurrent, "resumed-status", "workflow_status", map[string]any{})
-	j.reply(oldCurrent, "resumed-status")
-	j.waitAnswerDelivery(oldID, oldCurrent, answer.Text)
-	oldResult := j.finish(oldID, oldCurrent, oldCommit)
-	j.save("result-v1.json", json.RawMessage(oldResult))
-	j.waitBuild(oldID, "v1")
-	j.waitCleanup(old, oldCurrent)
-	j.retireV1()
-	j.until("retired v1 has no Pods", func() bool {
-		return j.kube("get", "pod", "-l", "orchestration.softcane.io/build=v1", "-o", "name") == ""
-	})
-
+	j.inject(current, "resumed-status", "workflow_status", map[string]any{})
+	j.reply(current, "resumed-status")
+	j.waitAnswerDelivery(taskID, current, answer.Text)
+	result := j.finish(taskID, current, commit)
+	j.save("result-v1.json", json.RawMessage(result))
+	j.waitBuild(taskID, "v1")
+	j.waitCleanup(initial, current)
 	cancelID, _ := j.submit("pause-resume-cancel")
 	prePause := j.running(cancelID, 1)
 	prePauseUID := j.verifySandbox(prePause)
@@ -157,9 +138,12 @@ func TestOperationalJourney(t *testing.T) {
 		return ok && view.State == "cancelled"
 	})
 	j.verifyFirstTask()
-	j.verifyRepositoryReview()
+	plans := formal.Generate(t)
+	for i := range plans["review"] {
+		j.verifyRepositoryReview(plans, i)
+	}
 	j.verifyClaudeWork()
-	j.verifyDedicatedStorage()
+	j.verifyDedicatedStorage(plans)
 	j.verifyMissingConfig()
 	j.verifyBadSandboxImage()
 
@@ -174,21 +158,21 @@ func TestOperationalJourney(t *testing.T) {
 	}
 	j.kube("get", "secret/fixture-connector", "secret/fixture-claude-environment", "sandboxtemplate/operational-workspace", "-o", "name")
 	j.save("task-paused-resumed-cancelled.json", j.task(cancelID))
-	oldHistory, err := j.temporal.DescribeWorkflow(j.ctx, restored.TemporalWorkflowID, "")
+	history, err := j.temporal.DescribeWorkflow(j.ctx, restored.TemporalWorkflowID, "")
 	must(t, err)
-	if got := oldHistory.RawResponse.GetWorkflowExecutionInfo().GetStatus(); got != enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED {
-		t.Fatalf("old workflow history was not retained after worker retirement: %s", got)
+	if got := history.RawResponse.GetWorkflowExecutionInfo().GetStatus(); got != enumspb.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+		t.Fatalf("expected completed workflow after restart: %s", got)
 	}
-	if read := j.result(oldID); !bytes.Equal(oldResult, read) {
-		t.Fatal("v2 could not read the same saved result after v1 was scaled down")
+	if read := j.result(taskID); !bytes.Equal(result, read) {
+		t.Fatal("saved result changed across subsequent worker restarts")
 	}
 
 	j.save("summary.json", map[string]any{
-		"v1_task": oldID, "v2_task": freshID, "cancelled_task": cancelID, "original_sandbox_pod_uid": oldPodUID,
-		"orchestrator_pod_before_restart": v1UID, "orchestrator_pod_after_restart": newV1UID,
+		"task": taskID, "cancelled_task": cancelID, "original_sandbox_pod_uid": sandboxUID,
+		"orchestrator_pod_before_restart": beforeUID, "orchestrator_pod_after_restart": afterUID,
 		"before_pause_sandbox_pod_uid": prePauseUID, "replacement_sandbox_pod_uid": resumedUID,
-		"provider_stats": stats, "replay_identical": true, "result_identical_after_v1_stops": true,
-		"old_build": "v1", "new_build": "v2", "egress_control_passed": true,
+		"provider_stats": stats, "replay_identical": true, "result_identical_after_restart": true,
+		"build": "v1", "egress_control_passed": true,
 	})
 }
 
@@ -202,7 +186,7 @@ func newJourney(t *testing.T) *journey {
 	if !strings.HasPrefix(kubeContext, "kind-mao-ops-") || namespace != "mao-journey" || os.Getenv("KUBECONFIG") == "" {
 		t.Fatal("the operational journey requires its disposable Kind context and private kubeconfig")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Minute)
 	t.Cleanup(cancel)
 	cert, err := os.ReadFile(os.Getenv("MAO_OPERATIONAL_CA"))
 	must(t, err)
@@ -652,26 +636,6 @@ func (j *journey) verifyBinaryBuild(build string) {
 	}
 }
 
-func (j *journey) installV2() {
-	j.t.Helper()
-	j.deploy("v2", os.Getenv("MAO_OPERATIONAL_IMAGE_V2"), os.Getenv("MAO_OPERATIONAL_DEPLOY_PATCH"))
-	j.kube("rollout", "status", "deployment/mao-v2", "--timeout=150s")
-	j.verifyBinaryBuild("v2")
-	handle := j.temporal.WorkerDeploymentClient().GetHandle("mao-" + j.namespace)
-	description, err := handle.Describe(j.ctx, client.WorkerDeploymentDescribeOptions{})
-	must(j.t, err)
-	if current := description.Info.RoutingConfig.CurrentVersion; current == nil || current.BuildID != "v1" {
-		j.t.Fatalf("deploying v2 unexpectedly changed Temporal routing: %+v", current)
-	}
-	raw, err := j.rollout("promote", "v2")
-	must(j.t, os.WriteFile(filepath.Join(j.evidence, "promote-v2.log"), raw, 0600))
-	if err != nil {
-		j.t.Fatalf("promote v2: %v\n%s", err, raw)
-	}
-	j.api = j.forwardHTTP()
-	j.request(j.api, http.MethodGet, "/readyz", "", nil, http.StatusOK)
-}
-
 var forwardLine = regexp.MustCompile(`Forwarding from (127\.0\.0\.1:[0-9]+) -> `)
 
 func (j *journey) forwardHTTP() string {
@@ -710,25 +674,27 @@ func (j *journey) forward(service, port string) string {
 	return endpoint
 }
 
-func (j *journey) deploy(build, image, patch string) {
-	j.t.Helper()
-	command := exec.CommandContext(j.ctx, "../../hack/deploy.sh", "apply", j.context, j.namespace,
-		build, image, "standard", "ReadWriteOnce")
-	command.Env = append(os.Environ(), "MAO_DEPLOY_PATCH="+patch)
-	raw, err := command.CombinedOutput()
-	must(j.t, os.WriteFile(filepath.Join(j.evidence, "deploy-"+build+".log"), raw, 0600))
-	if err != nil {
-		j.t.Fatalf("install %s: %v\n%s", build, err, raw)
-	}
-}
-
 func (j *journey) verifyMissingConfig() {
 	j.t.Helper()
 	patch := filepath.Join(j.t.TempDir(), "patch.json")
 	must(j.t, os.WriteFile(patch, []byte(`[
 		{"op":"replace","path":"/spec/template/spec/volumes/0/configMap/name","value":"fixture-missing-config"}
 	]`), 0600))
-	j.deploy("broken", os.Getenv("MAO_OPERATIONAL_IMAGE_V2"), patch)
+	// Create only the faulty Deployment so the running service and storage stay in use.
+	render := exec.CommandContext(j.ctx, "../../hack/deploy.sh", "render", j.context, j.namespace,
+		"broken", os.Getenv("MAO_OPERATIONAL_IMAGE"), "standard", "ReadWriteOnce")
+	render.Env = append(os.Environ(), "MAO_DEPLOY_PATCH="+patch)
+	manifest, err := render.Output()
+	must(j.t, err)
+	selectDeployment := exec.CommandContext(j.ctx, "yq", "-e", `select(.kind == "Deployment" and .metadata.name == "mao-broken")`)
+	selectDeployment.Stdin = bytes.NewReader(manifest)
+	deployment, err := selectDeployment.Output()
+	must(j.t, err)
+	create := exec.CommandContext(j.ctx, "kubectl", "--context", j.context, "--namespace", j.namespace, "create", "-f", "-")
+	create.Stdin = bytes.NewReader(deployment)
+	if output, err := create.CombinedOutput(); err != nil {
+		j.t.Fatalf("create missing-config deployment: %v: %s", err, output)
+	}
 	var matchedEvent string
 	j.until("Kubernetes reports the missing config and the broken build has no Ready replica", func() bool {
 		if ready := j.kube("get", "deployment/mao-broken", "-o", "jsonpath={.status.readyReplicas}"); ready != "" && ready != "0" {
@@ -767,50 +733,6 @@ func (j *journey) verifyBadSandboxImage() {
 	j.waitCleanup(problem)
 }
 
-func (j *journey) rollout(operation, build string) ([]byte, error) {
-	command := exec.CommandContext(j.ctx, "../../hack/worker-rollout.sh", operation, j.context, j.namespace, build)
-	return command.CombinedOutput()
-}
-
-func (j *journey) verifyRetirementGuard() {
-	j.t.Helper()
-	raw, err := j.rollout("retire", "v1")
-	must(j.t, os.WriteFile(filepath.Join(j.evidence, "retire-v1-while-active.log"), raw, 0600))
-	if err == nil || !strings.Contains(string(raw), "has not reported this Worker Deployment Version as drained") {
-		j.t.Fatalf("retire guard did not reject the undrained build: %v: %s", err, raw)
-	}
-	if replicas := j.kube("get", "deployment/mao-v1", "-o", "jsonpath={.spec.replicas}"); replicas != "1" {
-		j.t.Fatalf("guarded retirement changed the old replica count to %q", replicas)
-	}
-}
-
-func (j *journey) retireV1() {
-	j.t.Helper()
-	handle := j.temporal.WorkerDeploymentClient().GetHandle("mao-" + j.namespace)
-	ctx, cancel := context.WithTimeout(j.ctx, 3*time.Minute)
-	defer cancel()
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		version, err := handle.DescribeVersion(ctx, client.WorkerDeploymentDescribeVersionOptions{BuildID: "v1"})
-		if err == nil && version.Info.DrainageInfo != nil && version.Info.DrainageInfo.DrainageStatus == client.WorkerDeploymentVersionDrainageStatusDrained {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			j.t.Fatalf("Temporal did not report v1 drained after old task completion: %v", ctx.Err())
-		case <-ticker.C:
-		}
-	}
-	logs := j.kube("logs", "deployment/mao-v1", "-c", "orchestrator")
-	must(j.t, os.WriteFile(filepath.Join(j.evidence, "v1-before-retirement.log"), []byte(logs), 0600))
-	raw, err := j.rollout("retire", "v1")
-	must(j.t, os.WriteFile(filepath.Join(j.evidence, "retire-v1-drained.log"), raw, 0600))
-	if err != nil {
-		j.t.Fatalf("retire drained v1: %v: %s", err, raw)
-	}
-}
-
 func (j *journey) waitAnswerDelivery(id string, member workflow.Member, answer string) {
 	j.t.Helper()
 	j.until("the restarted provider session received the confirmed answer", func() bool {
@@ -837,26 +759,6 @@ func (j *journey) waitAnswerDelivery(id string, member workflow.Member, answer s
 				j.t.Fatalf("provider received the same answer %d times", matches)
 			}
 			return matches == 1
-		}
-		return false
-	})
-}
-
-func (j *journey) verifyAppliedAnswerBuild(taskID string) {
-	j.t.Helper()
-	j.until("the v1 worker applied the old task's answer after v2 promotion", func() bool {
-		lines := j.kube("logs", "deployment/mao-v1", "-c", "orchestrator")
-		for _, line := range strings.Split(lines, "\n") {
-			var event struct {
-				Message     string `json:"msg"`
-				Build       string `json:"build_version"`
-				TaskID      string `json:"task_id"`
-				CommandKind string `json:"command_kind"`
-			}
-			if json.Unmarshal([]byte(line), &event) == nil && event.Message == "command_applied" &&
-				event.Build == "v1" && event.TaskID == taskID && event.CommandKind == "answer" {
-				return true
-			}
 		}
 		return false
 	})

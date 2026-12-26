@@ -16,7 +16,7 @@ func recoveryState() (*State, time.Time) {
 	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
 	spec := task.Workflow{
 		Name: "recipe", UID: "template-uid", Generation: 1,
-		ContractVersion: task.DeadlineContract, Timeout: time.Hour,
+		Timeout:      time.Hour,
 		Instructions: "Original instructions", OutputKinds: map[string]string{"answer": "text"},
 	}
 	record := graph.Record{

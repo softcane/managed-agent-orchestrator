@@ -22,12 +22,12 @@ func TestMessageRetriesOnlyWithSavedNondispatchProof(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			record := causalRecord()
-			record.Workflow.ContractVersion = task.DeadlineContract
+
 			record.Deadline = time.Now().Add(time.Hour)
 			record.Deliveries = []Delivery{inboundQuestion(false)}
 			store := &fixtureWorkflowStore{saved: record}
 			runtime := &deliveryRuntime{submitErr: tc.err}
-			executions := fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}}
+			executions := fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}}
 			newEngine := func() Engine {
 				return Engine{Now: time.Now, store: store, runtime: runtime, Authority: allowedAttempt{}, executions: executions}
 			}
@@ -70,7 +70,7 @@ func (rejectMessageAttempt) AttemptAllowed(context.Context, string, string, stri
 func TestMessageRetryHonorsAttemptAuthority(t *testing.T) {
 	t.Parallel()
 	record := causalRecord()
-	record.Workflow.ContractVersion = task.DeadlineContract
+
 	record.Deadline = time.Now().Add(time.Hour)
 	delivery := inboundQuestion(false)
 	delivery.Attempted = true
@@ -80,7 +80,7 @@ func TestMessageRetryHonorsAttemptAuthority(t *testing.T) {
 	store := &fixtureWorkflowStore{saved: record}
 	runtime := &deliveryRuntime{}
 	engine := Engine{Now: time.Now, store: store, runtime: runtime, Authority: rejectMessageAttempt{},
-		executions: fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}}}
+		executions: fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}}}
 	if err := engine.deliver(t.Context(), &record); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestMessageAcknowledgementCannotConfirmReplacedExecution(t *testing.T) {
 func TestTeamRevisionUsesRecoveredMessageReceipt(t *testing.T) {
 	t.Parallel()
 	record := causalRecord()
-	record.Workflow.ContractVersion = task.DeadlineContract
+
 	record.LatestResultID = ""
 	record.Members[0].ExecutionID = "lead-execution"
 	record.Members[1].ExecutionID = "worker-execution"
@@ -189,7 +189,7 @@ func (r *messageAuthorizationRuntime) SendMessage(ctx context.Context, _ task.Cr
 func TestMessageDispatchAuthorizationSurvivesToAdapter(t *testing.T) {
 	t.Parallel()
 	record := causalRecord()
-	record.Workflow.ContractVersion = task.DeadlineContract
+
 	record.Deadline = time.Now().Add(time.Hour)
 	record.Members[1].Attempt = 2
 	record.Deliveries = []Delivery{inboundQuestion(false)}
@@ -197,7 +197,7 @@ func TestMessageDispatchAuthorizationSurvivesToAdapter(t *testing.T) {
 	authority := &messageAttemptAuthority{}
 	runtime := &messageAuthorizationRuntime{authority: authority}
 	engine := Engine{Now: time.Now, store: store, runtime: runtime, Authority: authority,
-		executions: fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}}}
+		executions: fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}}}
 	if err := engine.deliver(t.Context(), &record); err != nil {
 		t.Fatal(err)
 	}

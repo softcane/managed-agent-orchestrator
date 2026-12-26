@@ -9,7 +9,7 @@ spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: managed-agent-orchestrator
-    orchestration.softcane.io/build: {{ .Values.activeBuild | quote }}
+    orchestration.softcane.io/build: {{ .Values.worker.build | quote }}
   ports:
     - name: http
       port: 8080

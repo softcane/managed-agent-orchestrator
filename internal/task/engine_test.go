@@ -50,9 +50,12 @@ func (r *testRuntime) Create(context.Context, CreateRequest) (Session, error) {
 func (*testRuntime) Find(context.Context, CreateRequest) (Session, bool, error) {
 	return Session{}, false, nil
 }
-func (r *testRuntime) Claim(context.Context, Binding) (Claim, bool, error) {
+func (r *testRuntime) ObserveClaim(context.Context, Binding) (Claim, bool, PollObservation, error) {
 	r.claims++
-	return Claim{}, false, r.claimErr
+	if r.claimErr != nil {
+		return Claim{}, false, PollObservation{}, r.claimErr
+	}
+	return Claim{}, false, PollObservation{Received: true, HTTPStatus: 200, Failure: "empty"}, nil
 }
 func (*testRuntime) Acknowledge(context.Context, Binding, Claim) error { return nil }
 func (r *testRuntime) StopWork(context.Context, Binding, Claim) error  { r.stops++; return nil }
@@ -83,7 +86,7 @@ func executionRecord() Record {
 		ID: "task-example", Namespace: "research", Revision: 1, State: Running, ExecutionBackend: "temporal",
 		Deadline: time.Now().Add(time.Hour), SessionID: "session", CreateAttempted: true,
 		ClaimAttempted: true, Claim: Claim{ID: "work", SessionID: "session", Secret: "fixture"},
-		Workflow: Workflow{Binding: Binding{Provider: "anthropic", Account: "test"}},
+		Workflow: Workflow{Binding: Binding{Provider: "anthropic", Mode: SelfHosted, Account: "test"}},
 	}
 }
 

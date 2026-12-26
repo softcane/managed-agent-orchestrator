@@ -25,7 +25,7 @@ func TestClosedQueueWorkReceiptRequiresSettledNativeOwnership(t *testing.T) {
 		valid  bool
 	}{
 		{name: "original owned work", valid: true},
-		{name: "legacy acknowledged work", change: func(r *task.Record) { r.ClaimObservation = nil; r.ClaimAcknowledged = true }, valid: true},
+		{name: "ack without original observation", change: func(r *task.Record) { r.ClaimObservation = nil; r.ClaimAcknowledged = true }},
 		{name: "active execution", change: func(r *task.Record) { r.State = task.Running }},
 		{name: "retained work", change: func(r *task.Record) { r.ResourcesRetained = true }},
 		{name: "native inspection retention", change: func(r *task.Record) { r.ResourcesRetained = true; r.Workflow.InspectionRetention = true }},

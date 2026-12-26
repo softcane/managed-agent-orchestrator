@@ -1,4 +1,4 @@
-"""Exercise real Helm ownership, Temporal routing, simulated tasks and retained data."""
+"""Exercise real Helm ownership, upgrade rejection, a simulated task and retained data."""
 import json
 import os
 from pathlib import Path
@@ -62,24 +62,14 @@ def request(url, body=None, key=None):
         return json.loads(raw) if raw else {}
 
 
-def worker(image):
-    return {'image': image, 'imagePullPolicy': 'Never', 'replicas': 1,
+def worker():
+    return {'build': 'v1', 'image': os.environ['MAO_CHART_IMAGE'], 'imagePullPolicy': 'Never', 'replicas': 1,
             'extraEnv': [{'name': 'SSL_CERT_FILE', 'value': '/fixture/tls.crt'}],
             'extraVolumes': [{'name': 'fixture', 'secret': {'secretName': 'fixture-tls'}}],
             'extraVolumeMounts': [{'name': 'fixture', 'mountPath': '/fixture', 'readOnly': True}],
             'sidecars': [{'name': 'provider', 'image': os.environ['MAO_CHART_SIM_IMAGE'], 'imagePullPolicy': 'Never',
                           'volumeMounts': [{'name': 'fixture', 'mountPath': '/tls', 'readOnly': True}],
                           'securityContext': {'allowPrivilegeEscalation': False, 'capabilities': {'drop': ['ALL']}}}]}
-
-
-def install(values, label, expected_error=None):
-    path = OUT / (label + '-values.json')
-    path.write_text(json.dumps(values))
-    args = ['helm', 'upgrade', '--install', 'mao', os.environ.get('MAO_CHART_PACKAGE', str(ROOT/'charts/managed-agent-orchestrator')),
-            '--kube-context', CONTEXT, '-n', NAMESPACE, '-f', str(path), '--wait', '--timeout', '180s']
-    p = run(args, label, okay=expected_error is None)
-    if expected_error is not None:
-        assert p.returncode and expected_error in p.stderr, (label, p.stderr)
 
 
 def catalog():
@@ -126,63 +116,37 @@ def finish(provider, url, member):
     result = request(url+'/results/'+view['graph']['latest_result_id'])
     assert result['outputs'][0]['content'] == 'chart lifecycle verified'
     assert next(s for s in request(provider+'/fixture/sessions') if s['id'] == member['session_id'])['deleted']
-    return view
 
 
 def main():
-    values = {'activeBuild': 'v1', 'workers': {'v1': worker(os.environ['MAO_CHART_IMAGE_V1'])},
-              'storage': {'className': 'standard', 'accessMode': 'ReadWriteOnce'}}
-    install(values, 'install-v1')
+    values = {'worker': worker(), 'storage': {'className': 'standard', 'accessMode': 'ReadWriteOnce'}}
+    path = OUT / 'values.json'
+    path.write_text(json.dumps(values))
+    chart = os.environ.get('MAO_CHART_PACKAGE', str(ROOT/'charts/managed-agent-orchestrator'))
+    args = ['mao', chart, '--kube-context', CONTEXT, '-n', NAMESPACE, '-f', str(path), '--wait', '--timeout', '180s']
+    run(['helm', 'install', *args], 'install')
     api = 'http://'+forward('svc/mao-http', 8080)
     request(api+'/readyz')
-    pod1 = read('get', 'pods', '-l', 'orchestration.softcane.io/build=v1', '-o', 'jsonpath={.items[0].metadata.name}')
-    uid1 = read('get', 'pod', pod1, '-o', 'jsonpath={.metadata.uid}')
+    pod = read('get', 'pods', '-l', 'orchestration.softcane.io/build=v1', '-o', 'jsonpath={.items[0].metadata.name}')
+    uid = read('get', 'pod', pod, '-o', 'jsonpath={.metadata.uid}')
     pvc_uid = read('get', 'pvc', 'mao-data', '-o', 'jsonpath={.metadata.uid}')
-    provider1 = 'https://'+forward('pod/'+pod1, 8443)
-    temporal = forward('svc/temporal', 7233)
+    provider = 'https://'+forward('pod/'+pod, 8443)
     catalog()
-    old_url, old_member = task(api, 'chart-old')
-    changed = json.loads(json.dumps(values))
-    changed['workers']['v1']['image'] = os.environ['MAO_CHART_IMAGE_V2']
-    install(changed, 'reject-image-change', 'already uses another image')
-    changed_storage = json.loads(json.dumps(values))
-    changed_storage['storage']['existingClaim'] = 'another-claim'
-    install(changed_storage, 'reject-storage-switch', 'artifact claim cannot change')
-    values['workers']['v2'] = worker(os.environ['MAO_CHART_IMAGE_V2'])
-    install(values, 'install-v2')
-    assert read('get', 'pod', pod1, '-o', 'jsonpath={.metadata.uid}') == uid1
-    assert read('get', 'pvc', 'mao-data', '-o', 'jsonpath={.metadata.uid}') == pvc_uid
-    assert read('get', 'service', 'mao-http', '-o', r'jsonpath={.spec.selector.orchestration\.softcane\.io/build}') == 'v1'
-    premature = dict(values, activeBuild='v2')
-    install(premature, 'reject-premature-service-change', 'Promote through worker-rollout.sh first')
-    os.environ['MAO_TEMPORAL_CLI_ADDRESS'] = temporal
-    run(['bash', 'hack/worker-rollout.sh', 'promote', CONTEXT, NAMESPACE, 'v2'], 'promote-v2')
-    values['activeBuild'] = 'v2'
-    install(values, 'reconcile-v2-routing')
-    removed = dict(values, workers={'v2': values['workers']['v2']})
-    install(removed, 'reject-running-build-removal', 'still running')
-    scaled = json.loads(json.dumps(values))
-    scaled['workers']['v1']['replicas'] = 0
-    install(scaled, 'reject-unverified-scale-down', 'Retire build v1')
-    # The pre-promotion task remains served by the untouched v1 Pod.
-    old_view = finish(provider1, old_url, old_member)
-    api2 = 'http://'+forward('svc/mao-http', 8080)
-    pod2 = read('get', 'pods', '-l', 'orchestration.softcane.io/build=v2', '-o', 'jsonpath={.items[0].metadata.name}')
-    provider2 = 'https://'+forward('pod/'+pod2, 8443)
-    new_url, new_member = task(api2, 'chart-new')
-    new_view = finish(provider2, new_url, new_member)
-    # Both task-owned sessions are deleted before uninstalling this disposable installation.
+    url, member = task(api, 'chart-task')
+    rejected = run(['helm', 'upgrade', *args], 'reject-upgrade', okay=False)
+    assert rejected.returncode and 'requires a fresh installation' in rejected.stderr, rejected.stderr
+    assert read('get', 'pod', pod, '-o', 'jsonpath={.metadata.uid}') == uid
+    finish(provider, url, member)
     run(['helm', 'uninstall', 'mao', '--kube-context', CONTEXT, '-n', NAMESPACE, '--wait', '--timeout', '180s'], 'uninstall')
     assert read('get', 'pvc', 'mao-data', '-o', 'jsonpath={.metadata.uid}') == pvc_uid
     assert read('get', 'deployments', '-l', 'app.kubernetes.io/instance=mao', '-o', 'name') == ''
     assert read('get', 'secret', 'mao-secrets', '-o', 'name') == 'secret/mao-secrets'
     assert read('get', 'configmap', 'mao-config', '-o', 'name') == 'configmap/mao-config'
     assert read('get', 'crd', 'workflowtemplates.orchestration.softcane.io', '-o', 'name')
-    (OUT/'summary.json').write_text(json.dumps({'installed': True, 'upgrade_preserved_v1_pod': True,
-        'image_reuse_rejected': True, 'storage_switch_rejected': True, 'unverified_scale_down_rejected': True, 'premature_promotion_rejected': True, 'running_build_removal_rejected': True,
-        'old_task_completed_after_promotion': old_view['state'] == 'completed', 'new_task_completed': new_view['state'] == 'completed',
-        'uninstall_retained_data_and_external_configuration': True, 'real_provider_calls': False}, indent=2))
-    print('Helm installation, guarded upgrade, routing, two simulated tasks and retained-data uninstall passed.')
+    (OUT/'summary.json').write_text(json.dumps({'installed': True, 'upgrade_rejected': True,
+        'task_completed': True, 'uninstall_retained_data_and_external_configuration': True,
+        'real_provider_calls': False}, indent=2))
+    print('Helm installation, upgrade rejection, simulated task and retained-data uninstall passed.')
 
 
 try:

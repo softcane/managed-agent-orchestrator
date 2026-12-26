@@ -66,7 +66,7 @@ func repoEvidenceFixture(t *testing.T) (*Tools, workflow.Record, *preparationRec
 		Repositories: map[string]task.RepositoryCommit{"app": candidate}}
 	records := &preparationRecords{record: durable.Task{
 		ID: "team", Namespace: "ns", Backend: durable.Backend, DesiredState: durable.Running, State: durable.Running,
-		ContractVersion: task.DeadlineContract, Deadline: deadline,
+		Deadline: deadline,
 	}}
 	service, err := durable.NewService(records)
 	if err != nil {

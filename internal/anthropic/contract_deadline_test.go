@@ -32,23 +32,12 @@ func TestHistoryPaginationBeyondFormerCeiling(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractRejectsNativeBudgetAndDoesNotAdvertiseActions(t *testing.T) {
+func TestWorkflowToolsExcludeExternalActions(t *testing.T) {
 	t.Parallel()
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected provider request") })
-	binding := testBinding()
-	binding.Mode, binding.ContractVersion = task.Hosted, task.DeadlineContract
-	binding.RuntimeScope = client.bindingScope(binding)
-	if err := client.ValidateBinding(binding); err != nil {
-		t.Fatal(err)
-	}
 	for _, tool := range workflowTools() {
 		if strings.HasPrefix(tool.Name, "workflow_action") {
 			t.Fatalf("unsupported external-job tool advertised: %s", tool.Name)
 		}
-	}
-	binding.BudgetUSDCents = 50
-	if err := client.ValidateBinding(binding); err == nil {
-		t.Fatal("removed native budget override accepted")
 	}
 }
 
@@ -97,7 +86,6 @@ func TestEventHistoryResumesAndRefreshesTail(t *testing.T) {
 	store := make(testHistoryPages)
 	first.history = store
 	request := testCreate()
-	request.Workflow.ContractVersion = task.DeadlineContract
 	_, err := first.listEvents(t.Context(), request, testSession, "agent.custom_tool_use")
 	if !errors.Is(err, task.ErrUnavailable) || len(store) != 101 {
 		t.Fatalf("interrupted history: prefix pages=%d error=%v", len(store), err)
@@ -122,7 +110,7 @@ func TestEventHistoryResumesAndRefreshesTail(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractFiltersSavedExternalTools(t *testing.T) {
+func TestFiltersSavedExternalTools(t *testing.T) {
 	want := workflowTools()
 	agent := agentResource{Tools: []json.RawMessage{
 		json.RawMessage(`{"type":"custom","name":"workflow_action"}`),
@@ -131,9 +119,8 @@ func TestDeadlineContractFiltersSavedExternalTools(t *testing.T) {
 	}}
 	filtered, err := mergeManagedTools(agent, want)
 	if err != nil || len(filtered) != len(want)+1 || string(filtered[0]) != string(agent.Tools[2]) {
-		t.Fatalf("v2 saved tools = %s, error=%v", filtered, err)
+		t.Fatalf("saved tools = %s, error=%v", filtered, err)
 	}
-
 }
 
 func TestEventHistoryRejectsMissingPageEvidence(t *testing.T) {
@@ -142,7 +129,6 @@ func TestEventHistoryRejectsMissingPageEvidence(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": nil})
 	})
 	req := testCreate()
-	req.Workflow.ContractVersion = task.DeadlineContract
 	if _, err := client.listEvents(t.Context(), req, testSession, "agent.custom_tool_use"); !errors.Is(err, task.ErrUnknown) {
 		t.Fatalf("single-deadline null event data error = %v, want unknown evidence", err)
 	}

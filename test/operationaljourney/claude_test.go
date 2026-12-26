@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/softcane/managed-agent-orchestrator/internal/durable"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
 	"github.com/softcane/managed-agent-orchestrator/test/team/sim"
 	corev1 "k8s.io/api/core/v1"
@@ -28,15 +29,34 @@ func (j *journey) verifyClaudeWork() {
 	}, http.StatusNoContent)
 	j.plan(member)
 	commit := j.pushRepair(member, false)
+	standbyID, _ := j.submitWorkflow("standby-task", "operational-claude")
+	standby := j.running(standbyID, 1)
+	j.verifySandbox(standby)
+	if standby.SessionID == member.SessionID || standby.RuntimeEnvironmentID != sim.ClaudeEnvironment+"_standby" || member.RuntimeEnvironmentID != sim.ClaudeEnvironment {
+		j.t.Fatal("pooled tasks did not acquire distinct native environments")
+	}
+	j.kube("exec", standby.SandboxName, "-c", "worker", "--", "/bin/sh", "-ec", `test "$ANTHROPIC_ENVIRONMENT_ID" = fixture_self_hosted_standby && test "$ANTHROPIC_ENVIRONMENT_KEY" = fixture-standby-key`)
+	j.request(j.simulator, http.MethodPost, "/fixture/claude-connected", "", map[string]string{"session": standby.SessionID}, http.StatusNoContent)
 	before := j.stats()
 	j.checkWorkSecretRedaction(id, workSecret)
-	beforeRestart, afterRestart := j.restart("v2")
+	beforeRestart, afterRestart := j.restart("v1")
 	restarted := j.running(id, 1)
 	if restarted.SessionID != member.SessionID || restarted.ExecutionID != member.ExecutionID ||
 		j.verifySandbox(restarted) != podUID || j.verifyWorkSecret(restarted, workSecret) != secretUID ||
 		j.stats().Creates != before.Creates {
 		j.t.Fatal("orchestrator restart changed the live Anthropic execution or created another session")
 	}
+	resumed := j.running(standbyID, 1)
+	if resumed.SessionID != standby.SessionID || resumed.RuntimeEnvironmentID != standby.RuntimeEnvironmentID {
+		j.t.Fatal("restart changed standby selection")
+	}
+	j.plan(resumed)
+	j.command(standbyID, "cancel-standby", durable.CommandInput{Kind: "cancel"})
+	j.waitCleanup(resumed)
+	if j.stats().Deletes != before.Deletes+1 {
+		j.t.Fatal("standby cancellation affected another session")
+	}
+	j.save("environment-pool.json", map[string]any{"independent_sessions": true, "standby_credential_checked": true, "restart_preserved_selection": true, "standby_cleaned": true})
 	_, replay := j.submitWorkflow("anthropic-work-secret", "operational-claude")
 	if !bytes.Equal(receipt, replay) {
 		j.t.Fatal("Anthropic task receipt changed across restart")
@@ -102,7 +122,7 @@ func (j *journey) checkWorkSecretRedaction(taskID, secret string) {
 			j.t.Fatalf("Anthropic work credential leaked through task API suffix %q", suffix)
 		}
 	}
-	log, err := j.runKube("logs", "deployment/mao-v2", "-c", "orchestrator")
+	log, err := j.runKube("logs", "deployment/mao-v1", "-c", "orchestrator")
 	if err != nil {
 		j.t.Fatal("could not inspect deployment logs for Anthropic work credential leaks")
 	}

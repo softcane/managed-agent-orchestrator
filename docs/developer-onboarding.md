@@ -95,7 +95,8 @@ You can build and test the service without provider accounts. The commands
 below use a Unix-style shell and `make`; race tests also need a C compiler.
 Use Go with the
 toolchain selected in [go.mod](../go.mod), Git, Python 3, the Temporal CLI and
-`golangci-lint`. Dependency and toolchain downloads may need network access.
+`golangci-lint`. The recovery checks in both journeys also need Java, curl
+and shasum. The first run downloads and verifies the pinned TLC model checker.
 
 From the repository root:
 
@@ -103,6 +104,7 @@ From the repository root:
 make install-lint
 export PATH="$PWD/bin:$PATH"
 make fmt build vet test lint
+make test-formal
 make test-integration
 ```
 
@@ -120,10 +122,12 @@ orchestrator installation running.
 | `make build` | Both binaries compile. | Go toolchain and dependencies. |
 | `make test` | Unit tests with the race detector. | Go, Git and any tools used by the package fixtures. |
 | `make vet lint` | Static analysis and repository lint rules. | Pinned linter. |
-| `make test-integration` | Real disposable Temporal, with simulated providers and compute. | Temporal CLI, Git and Python 3. |
+| `make test-formal` | Check six protocol models against Go, test the [queue handoff proposal](../test/formal/queue-handoff.md) and generate seven combined recovery schedules. | Java, curl and shasum. |
+| `make test-integration` | Run four recovery schedules and the existing journeys on disposable Temporal with simulated providers and compute. | TLC prerequisites, Temporal CLI, Git and Python 3. |
 | `make test-api` | Catalog validation against a disposable Kubernetes API server. | `KUBEBUILDER_ASSETS` pointing to an API server and etcd bundle. |
 | `make test-e2e` | Workspace preparation, storage, startup gating and networking in Kind. | Docker, Kind and the tools checked by the script. |
-| `make test-operational` | The deployed service in Kind with Temporal, Agent Sandbox and simulated providers. | Docker, Kind, kubectl, Go, Git, Python 3, jq, OpenSSL, Temporal CLI and yq v4. |
+| `make test-operational` | Run three recovery schedules and the deployed service journey in Kind with Temporal, Agent Sandbox and simulated providers. | TLC prerequisites, Docker, Kind, kubectl, Go, Git, Python 3, jq, OpenSSL, Temporal CLI and yq v4. |
+| `make replay-traces` | Compare the seven saved traces with a fresh TLC search. | TLC prerequisites and both [evidence directories](../test/formal/README.md#run-and-replay-the-combined-failures). |
 | `make worker-images test-images` | Provider worker images and offline workspace/connector smoke checks. | Docker; set the target architecture and image names for your environment. |
 
 The scripts under [hack](../hack) check their prerequisites. Kind is Kubernetes
@@ -583,6 +587,11 @@ and add a focused regression check. Save intent before external mutations,
 preserve native identities across retries, and keep credentials and raw provider
 errors out of public output. Do not treat a timeout as proof that an external
 operation never happened.
+
+For changes to queue ownership, session creation, delivery, attempt authority,
+Git review or workspace recovery, run `make test-formal`. The source checkout
+includes the [rules and examples](../test/formal/README.md). Change the model
+and its Go comparison together when the intended contract changes.
 
 Read [AGENTS.md](../AGENTS.md) for repository development instructions. Run the
 local checks above and the integration journey that exercises the changed

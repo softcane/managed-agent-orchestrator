@@ -72,6 +72,15 @@ func (e *Engine) AdvanceTemporal(ctx context.Context, namespace, id string) (err
 	ctx, stopExecution = context.WithDeadline(ctx, record.Deadline)
 	defer stopExecution()
 
+	if record.Workflow.Binding.Pool != nil && record.RuntimeEnvironmentID == "" {
+		selector, ok := e.store.(interface {
+			SelectEnvironment(context.Context, Record) error
+		})
+		if !ok || record.State != Accepted {
+			return ErrConflict
+		}
+		return selector.SelectEnvironment(ctx, record)
+	}
 	if err := e.runtime.ValidateBinding(record.Workflow.Binding); err != nil {
 		return e.hold(ctx, &record, "runtime_account_changed")
 	}
@@ -187,18 +196,7 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 	if err := e.save(ctx, record); err != nil {
 		return err
 	}
-	var claim Claim
-	var found bool
-	var observation PollObservation
-	var err error
-	if observer, ok := e.runtime.(ClaimObserver); ok {
-		claim, found, observation, err = observer.ObserveClaim(ctx, record.Workflow.Binding)
-	} else {
-		claim, found, err = e.runtime.Claim(ctx, record.Workflow.Binding)
-		if err == nil && !found && claim == (Claim{}) {
-			observation = PollObservation{Received: true, HTTPStatus: 200, Failure: "empty"}
-		}
-	}
+	claim, found, observation, err := e.runtime.ObserveClaim(ctx, record.Workflow.Binding)
 	if err == nil && !found && claim == (Claim{}) && observation.ConfirmsEmptyQueue() {
 		// The receipt and reset commit together. An earlier empty response can
 		// never clear a later poll whose response was lost.
@@ -309,7 +307,7 @@ func (e *Engine) observe(ctx context.Context, record *Record) error {
 	wasConnected, wasTerminal, previousReason := record.RuntimeConnected, record.RuntimeTerminal, record.Reason
 	computeReason := ""
 	var failedPod *FailedPod
-	if record.ExecutionBackend == "temporal" && IsSelfHosted(record.Workflow.Binding) && record.SandboxUID != "" && !record.RuntimeTerminal {
+	if IsSelfHosted(record.Workflow.Binding) && record.SandboxUID != "" && !record.RuntimeTerminal {
 		sandbox, err := e.compute.Ensure(ctx, *record)
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrUnknown) {
 			record.RuntimeTerminal = true

@@ -33,7 +33,7 @@ func (r Response) privateExecution() task.Record {
 }
 
 // A new secret must come from the original matching queue response. Cleanup
-// discovery, another assignment, and a legacy outcome cannot add a secret.
+// discovery and another assignment cannot add a secret.
 func hasOriginalClaimSecretEvidence(record task.Record) bool {
 	if record.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(record.Workflow.Binding) ||
 		!record.ClaimAttempted || record.Claim.ID == "" || record.StopRequested ||

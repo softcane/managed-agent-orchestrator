@@ -25,20 +25,6 @@ func TestHistoryPaginationHasNoLifetimePageQuota(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractRejectsSessionTimeout(t *testing.T) {
-	t.Parallel()
-	_, client := newFixture(t)
-	binding := fixtureBinding(task.Hosted)
-	binding.ContractVersion = task.DeadlineContract
-	if err := client.ValidateBinding(binding); err != nil {
-		t.Fatal(err)
-	}
-	binding.TimeoutSeconds = 60
-	if err := client.ValidateBinding(binding); err == nil {
-		t.Fatal("v2 must not accept an internal session timeout override")
-	}
-}
-
 type testHistoryPages map[[4]string][]byte
 
 func (p testHistoryPages) LoadHistoryPage(_ context.Context, namespace, taskID, scan, cursor string) ([]byte, error) {
@@ -64,8 +50,7 @@ func TestHistoryResumesAfterClientRestart(t *testing.T) {
 	fixture, first := newFixture(t)
 	store := make(testHistoryPages)
 	first.history = store
-	request := task.CreateRequest{Namespace: "research", TaskID: "child-a", ParentTaskID: "team-a",
-		Workflow: task.Workflow{ContractVersion: task.DeadlineContract}}
+	request := task.CreateRequest{Namespace: "research", TaskID: "child-a", ParentTaskID: "team-a"}
 	for index := range 101 {
 		fixture.expect(wireStep{method: http.MethodGet, path: "/history",
 			body: page[string]{Data: []string{fmt.Sprint(index)}, HasMore: true, LastID: fmt.Sprintf("item_%d", index)}})
@@ -96,7 +81,7 @@ func TestHistoryResumesAfterClientRestart(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractFiltersSavedExternalTools(t *testing.T) {
+func TestFiltersSavedExternalTools(t *testing.T) {
 	saved := []json.RawMessage{
 		json.RawMessage(`{"type":"function","name":"workflow_action"}`),
 		json.RawMessage(`{"type":"function","name":"workflow_actions"}`),
@@ -104,9 +89,8 @@ func TestDeadlineContractFiltersSavedExternalTools(t *testing.T) {
 	}
 	tools, err := mergedTools(saved, nil)
 	if err != nil || len(tools) != 1 || string(tools[0]) != string(saved[2]) {
-		t.Fatalf("v2 saved tools = %s, error=%v", tools, err)
+		t.Fatalf("saved tools = %s, error=%v", tools, err)
 	}
-
 }
 
 func TestHistoryRefreshesTransitionalItemsAfterInterruption(t *testing.T) {
@@ -114,7 +98,7 @@ func TestHistoryRefreshesTransitionalItemsAfterInterruption(t *testing.T) {
 	fixture, client := newFixture(t)
 	store := make(testHistoryPages)
 	client.history = store
-	req := task.CreateRequest{Namespace: "testing", TaskID: "child", Workflow: task.Workflow{ContractVersion: task.DeadlineContract}}
+	req := task.CreateRequest{Namespace: "testing", TaskID: "child"}
 	ctx := client.historyContext(t.Context(), req, "test")
 	transitional := itemResource{ID: "output_one", Type: functionOutput, Status: "in_progress"}
 	fixture.expect(
@@ -135,13 +119,10 @@ func TestHistoryRefreshesTransitionalItemsAfterInterruption(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractReplyPreparationErrorsProveNoDispatch(t *testing.T) {
+func TestReplyPreparationErrorsProveNoDispatch(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
 	req := fixtureRequest(t, client, task.Hosted)
-	req.Workflow.ContractVersion = task.DeadlineContract
-	req.Workflow.Binding.ContractVersion = task.DeadlineContract
-	req.Workflow.Binding.TimeoutSeconds = 0
 	call := fixtureCallItem()
 	session := fixtureSessionResponse(req, "requires_action")
 	session.RequiredActions = []itemResource{call}

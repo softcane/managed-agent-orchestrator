@@ -161,7 +161,7 @@ func (c *Compute) Delete(ctx context.Context, record task.Record) (bool, error) 
 		return false, err
 	}
 	if desired.secret != nil && record.Claim.Secret == "" {
-		return c.confirmAbsentWithoutWorkSecret(ctx, record, desired)
+		return false, fmt.Errorf("%w: missing saved Anthropic work secret", task.ErrConflict)
 	}
 	sandbox := blankSandbox()
 	present, err := c.get(ctx, desired.sandbox, sandbox)
@@ -211,30 +211,6 @@ func (c *Compute) Delete(ctx context.Context, record task.Record) (bool, error) 
 	return false, c.delete(ctx, secret)
 }
 
-// confirmAbsentWithoutWorkSecret handles executions whose older writer lost the
-// original claim secret. A live resource makes cleanup an ownership hold.
-func (c *Compute) confirmAbsentWithoutWorkSecret(ctx context.Context, record task.Record, desired computeResources) (bool, error) {
-	if record.Claim.SessionID != record.SessionID {
-		return false, fmt.Errorf("%w: Anthropic sandbox claim identity", task.ErrConflict)
-	}
-	for _, obj := range []client.Object{desired.sandbox, desired.policy, desired.secret} {
-		if err := c.client.Get(ctx, client.ObjectKeyFromObject(obj), obj); !apierrors.IsNotFound(err) {
-			if err != nil {
-				return false, fmt.Errorf("%w: read task resource", task.ErrUnavailable)
-			}
-			return false, fmt.Errorf("%w: task resource exists without saved work Secret evidence", task.ErrConflict)
-		}
-	}
-	absent, err := c.sandboxPodsAbsent(ctx, record, desired.sandbox)
-	if err != nil {
-		return false, err
-	}
-	if !absent {
-		return false, fmt.Errorf("%w: sandbox Pod exists without saved work Secret evidence", task.ErrConflict)
-	}
-	return c.workspaceClaimAbsent(ctx, desired.sandbox)
-}
-
 func (c *Compute) sandboxPodsAbsent(ctx context.Context, record task.Record, sandbox *unstructured.Unstructured) (bool, error) {
 	var pods corev1.PodList
 	if err := c.client.List(ctx, &pods, client.InNamespace(record.Namespace)); err != nil {
@@ -269,37 +245,7 @@ func secretMatches(got, want *corev1.Secret, pinnedUID string) bool {
 }
 
 func sandboxMatches(got, want *unstructured.Unstructured, pinnedUID string) bool {
-	if !owned(got, want, pinnedUID) {
-		return false
-	}
-	if reflect.DeepEqual(got.Object["spec"], want.Object["spec"]) {
-		return true
-	}
-	// A Sandbox created before the Anthropic idle override must still be
-	// observable and cleanable. Accept only the exact old generated spec.
-	legacy := want.DeepCopy()
-	path := []string{"spec", "podTemplate", "spec", "containers"}
-	containers, _, err := unstructured.NestedSlice(legacy.Object, path...)
-	if err != nil || len(containers) != 1 {
-		return false
-	}
-	connector, ok := containers[0].(map[string]any)
-	if !ok {
-		return false
-	}
-	command, _, err := unstructured.NestedStringSlice(connector, "command")
-	if err != nil || !reflect.DeepEqual(command, []string{"ant", "beta:worker", "run"}) {
-		return false
-	}
-	args, ok := connector["args"].([]any)
-	if !ok || len(args) != 3 || args[0] != "--workdir" || args[2] != anthropicTaskLifetimeArg {
-		return false
-	}
-	connector["args"] = args[:2]
-	if err := unstructured.SetNestedSlice(legacy.Object, containers, path...); err != nil {
-		return false
-	}
-	return reflect.DeepEqual(got.Object["spec"], legacy.Object["spec"])
+	return owned(got, want, pinnedUID) && reflect.DeepEqual(got.Object["spec"], want.Object["spec"])
 }
 
 func policyMatches(got, want *networkingv1.NetworkPolicy, pinnedUID string) bool {

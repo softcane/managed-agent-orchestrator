@@ -352,6 +352,9 @@ func (s *Client) Save(ctx context.Context, r task.Record, rev int64) (task.Recor
 			return task.Record{}, task.ErrUnknown
 		}
 		if (!old.CreateAttempted && r.CreateAttempted) || (!old.ClaimAttempted && r.ClaimAttempted) {
+			if old.Workflow.Binding.Pool != nil && (old.RuntimeEnvironmentID == "" || !sameWorkflow(old.Workflow, r.Workflow)) {
+				return task.Record{}, task.ErrConflict
+			}
 			if err := s.reserveQueue(ctx, r); err != nil {
 				return task.Record{}, err
 			}

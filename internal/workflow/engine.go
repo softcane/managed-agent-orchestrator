@@ -123,7 +123,8 @@ func resultReplied(r Record, id string) bool {
 }
 
 func requestFor(r Record, m Member) task.CreateRequest {
-	return task.CreateRequest{TaskID: memberExecutionID(m), ParentTaskID: r.ID, Namespace: r.Namespace, Workflow: m.Workflow, Text: memberText(m)}
+	m.Workflow.Binding = m.Workflow.Binding.ForRuntime(m.RuntimeEnvironmentID)
+	return task.CreateRequest{TaskID: m.ExecutionID, ParentTaskID: r.ID, Namespace: r.Namespace, Workflow: m.Workflow, Text: memberText(m)}
 }
 
 func resultRef(r Result) ResultRef {

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
@@ -188,7 +187,7 @@ func registerWorkflowFixture(env *testsuite.TestWorkflowEnvironment, control fun
 	env.RegisterActivityWithOptions(func(context.Context, TaskInput) error { return nil }, activity.RegisterOptions{Name: activityDeliver})
 }
 
-func TestDeadlineContractWorkflowExpiresDuringChildAndWaitsForCleanup(t *testing.T) {
+func TestWorkflowExpiresDuringChildAndWaitsForCleanup(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	deadline := env.Now().Add(5 * time.Second)
@@ -235,63 +234,58 @@ func TestDeadlineContractWorkflowExpiresDuringChildAndWaitsForCleanup(t *testing
 		t.Error("post-deadline delivery attempted")
 		return nil
 	}, activity.RegisterOptions{Name: activityDeliver})
-	env.ExecuteWorkflow(TaskWorkflow, TaskInput{ContractVersion: task.DeadlineContract, Namespace: "ns", TaskID: "task"})
+	env.ExecuteWorkflow(TaskWorkflow, TaskInput{Namespace: "ns", TaskID: "task"})
 	if err := env.GetWorkflowError(); err != nil || !expired.Load() || !cleaned.Load() {
 		t.Fatalf("expiry or cleanup failed: expired=%v cleaned=%v error=%v", expired.Load(), cleaned.Load(), err)
 	}
 }
 
-func TestDeadlineContractRolloverPreservesCursorAndOriginalDeadline(t *testing.T) {
-	for _, contract := range []string{task.DeadlineContract, "v1alpha2"} {
-		t.Run(contract, func(t *testing.T) {
-			var suite testsuite.WorkflowTestSuite
-			env := suite.NewTestWorkflowEnvironment()
-			deadline := env.Now().Add(10 * time.Second)
-			registerWorkflowFixture(env,
-				func(context.Context, TaskInput) (Control, error) { return Control{Paused: true}, nil },
-				func(context.Context, TaskInput) (Snapshot, error) {
-					return Snapshot{Deadline: deadline, NextMember: 32, MemberPageEnd: 300}, nil
-				},
-				func(context.Context, MemberInput) error { return nil },
-				func(context.Context, MemberInput) error { return nil },
-				func(context.Context, TaskInput) error { return nil })
-			env.ExecuteWorkflow(TaskWorkflow, TaskInput{ContractVersion: contract, Namespace: "ns", TaskID: "task", RolloverAfter: 1})
-			var rollover *workflow.ContinueAsNewError
-			if !errors.As(env.GetWorkflowError(), &rollover) {
-				t.Fatalf("wanted continue-as-new, got %v", env.GetWorkflowError())
-			}
-			var input TaskInput
-			if err := converter.GetDefaultDataConverter().FromPayloads(rollover.Input, &input); err != nil {
-				t.Fatal(err)
-			}
-			if input.Episode != 1 || input.NextMember != 32 || input.MemberPageEnd != 300 || input.ContractVersion != contract {
-				t.Fatalf("continuation lost contract or scan position: %+v", input)
-			}
-			resumed := suite.NewTestWorkflowEnvironment()
-			resumed.SetStartTime(deadline.Add(time.Second))
-			var expired atomic.Bool
-			resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) (Control, error) {
-				return Control{Paused: !expired.Load(), Cancelled: expired.Load()}, nil
-			}, activity.RegisterOptions{Name: activityControl})
-			resumed.RegisterActivityWithOptions(func(_ context.Context, next TaskInput) (Snapshot, error) {
-				if next.NextMember != 32 || next.MemberPageEnd != 300 {
-					t.Error("resume restarted the scan")
-				}
-				return Snapshot{Deadline: deadline, Closed: expired.Load(), Stopping: expired.Load()}, nil
-			}, activity.RegisterOptions{Name: activitySnapshot})
-			resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) error {
-				expired.Store(true)
-				return nil
-			}, activity.RegisterOptions{Name: activityExpire})
-			resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) error { return nil }, activity.RegisterOptions{Name: activityFinalize})
-			// Allow the expired supervisor another observation to verify cleanup/finalization.
-			input.RolloverAfter = 2
-			resumed.ExecuteWorkflow(TaskWorkflow, input)
-			if err := resumed.GetWorkflowError(); err != nil || !expired.Load() {
-				t.Fatalf("resumed deadline not enforced while paused: expired=%v error=%v", expired.Load(), err)
-			}
-
-		})
+func TestRolloverPreservesCursorAndOriginalDeadline(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	deadline := env.Now().Add(10 * time.Second)
+	registerWorkflowFixture(env,
+		func(context.Context, TaskInput) (Control, error) { return Control{Paused: true}, nil },
+		func(context.Context, TaskInput) (Snapshot, error) {
+			return Snapshot{Deadline: deadline, NextMember: 32, MemberPageEnd: 300}, nil
+		},
+		func(context.Context, MemberInput) error { return nil },
+		func(context.Context, MemberInput) error { return nil },
+		func(context.Context, TaskInput) error { return nil })
+	env.ExecuteWorkflow(TaskWorkflow, TaskInput{Namespace: "ns", TaskID: "task", RolloverAfter: 1})
+	var rollover *workflow.ContinueAsNewError
+	if !errors.As(env.GetWorkflowError(), &rollover) {
+		t.Fatalf("wanted continue-as-new, got %v", env.GetWorkflowError())
+	}
+	var input TaskInput
+	if err := converter.GetDefaultDataConverter().FromPayloads(rollover.Input, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Episode != 1 || input.NextMember != 32 || input.MemberPageEnd != 300 {
+		t.Fatalf("continuation lost episode or scan position: %+v", input)
+	}
+	resumed := suite.NewTestWorkflowEnvironment()
+	resumed.SetStartTime(deadline.Add(time.Second))
+	var expired atomic.Bool
+	resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) (Control, error) {
+		return Control{Paused: !expired.Load(), Cancelled: expired.Load()}, nil
+	}, activity.RegisterOptions{Name: activityControl})
+	resumed.RegisterActivityWithOptions(func(_ context.Context, next TaskInput) (Snapshot, error) {
+		if next.NextMember != 32 || next.MemberPageEnd != 300 {
+			t.Error("resume restarted the scan")
+		}
+		return Snapshot{Deadline: deadline, Closed: expired.Load(), Stopping: expired.Load()}, nil
+	}, activity.RegisterOptions{Name: activitySnapshot})
+	resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) error {
+		expired.Store(true)
+		return nil
+	}, activity.RegisterOptions{Name: activityExpire})
+	resumed.RegisterActivityWithOptions(func(context.Context, TaskInput) error { return nil }, activity.RegisterOptions{Name: activityFinalize})
+	// Allow the expired supervisor another observation to verify cleanup/finalization.
+	input.RolloverAfter = 2
+	resumed.ExecuteWorkflow(TaskWorkflow, input)
+	if err := resumed.GetWorkflowError(); err != nil || !expired.Load() {
+		t.Fatalf("resumed deadline not enforced while paused: expired=%v error=%v", expired.Load(), err)
 	}
 }
 
@@ -308,7 +302,7 @@ func TestInspectionSupervisorContinuesAcrossRolloverUntilPurge(t *testing.T) {
 		func(context.Context, MemberInput) error { return nil },
 		func(context.Context, TaskInput) error { finalized.Add(1); return nil },
 	)
-	input := TaskInput{Namespace: "ns", TaskID: "task", ContractVersion: task.DeadlineContract, InspectionRetention: true, RolloverAfter: 1}
+	input := TaskInput{Namespace: "ns", TaskID: "task", InspectionRetention: true, RolloverAfter: 1}
 	env.ExecuteWorkflow(TaskWorkflow, input)
 	var rollover *workflow.ContinueAsNewError
 	if !errors.As(env.GetWorkflowError(), &rollover) || finalized.Load() != 0 {
@@ -388,7 +382,7 @@ func TestInspectionCommandWaitDoesNotPoll(t *testing.T) {
 				env.SignalWorkflow(WakeSignal, struct{}{})
 			}, time.Hour)
 			env.ExecuteWorkflow(TaskWorkflow, TaskInput{
-				Namespace: "ns", TaskID: "task", InspectionRetention: true, ContractVersion: task.DeadlineContract,
+				Namespace: "ns", TaskID: "task", InspectionRetention: true,
 				PollInterval: time.Second, RolloverAfter: 2,
 			})
 			if err := env.GetWorkflowError(); err != nil || controls.Load() != 2 {
@@ -423,7 +417,7 @@ func TestInspectionCommandWaitConsumesSignalBufferedDuringSnapshot(t *testing.T)
 		Return(Snapshot{Closed: true, Stopping: true}, nil).Once()
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow(WakeSignal, struct{}{}) }, 500*time.Millisecond)
 	env.ExecuteWorkflow(TaskWorkflow, TaskInput{
-		Namespace: "ns", TaskID: "task", InspectionRetention: true, ContractVersion: task.DeadlineContract,
+		Namespace: "ns", TaskID: "task", InspectionRetention: true,
 		PollInterval: 10 * time.Minute,
 	})
 	if err := env.GetWorkflowError(); err != nil || controlCalls.Load() != 2 || env.Now().Sub(start) >= time.Minute {
@@ -453,7 +447,7 @@ func TestPausedCommandWaitUsesOriginalDeadline(t *testing.T) {
 	}, activity.RegisterOptions{Name: activityExpire})
 	env.RegisterActivityWithOptions(func(context.Context, TaskInput) error { return nil }, activity.RegisterOptions{Name: activityFinalize})
 	env.ExecuteWorkflow(TaskWorkflow, TaskInput{
-		Namespace: "ns", TaskID: "task", ContractVersion: task.DeadlineContract, PollInterval: time.Second,
+		Namespace: "ns", TaskID: "task", PollInterval: time.Second,
 	})
 	if err := env.GetWorkflowError(); err != nil || !expired.Load() || env.Now().Before(deadline) {
 		t.Fatalf("idle deadline did not expire: expired=%t ended=%s deadline=%s err=%v", expired.Load(), env.Now(), deadline, err)

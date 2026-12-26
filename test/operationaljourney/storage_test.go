@@ -12,6 +12,7 @@ import (
 	"github.com/go-logr/logr/testr"
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
+	"github.com/softcane/managed-agent-orchestrator/test/formal"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,7 +36,7 @@ type storageProof struct {
 // Exercise the maintained image, with no production fault hooks or credentials.
 // Stop the orchestrator at the pre-push boundary so no restoration or
 // connector release can explain the replacement Pod's surviving bytes.
-func (j *journey) verifyDedicatedStorage() {
+func (j *journey) verifyDedicatedStorage(plans formal.Schedules) {
 	j.t.Helper()
 	j.kube("patch", "sandboxtemplate/operational-workspace", "--type=json", "-p", `[
   {"op":"remove","path":"/spec/podTemplate/spec/volumes"},
@@ -69,85 +70,100 @@ func (j *journey) verifyDedicatedStorage() {
 	j.waitCleanup(other)
 	j.waitStorageGone(isolated)
 
-	j.kube("scale", "deployment/mao-v2", "--replicas=0")
-	j.until("all v2 workers stopped before unsaved Pod loss", func() bool {
-		return j.kube("get", "pods", "-l", "orchestration.softcane.io/build=v2", "-o", "name") == ""
-	})
-	j.deleteStorageResource("Pod", original.SandboxName, before.PodUID)
-	j.until("replacement Pod has a new UID and is running", func() bool {
-		raw, err := j.runKube("get", "pod", original.SandboxName, "-o", "json")
-		if err != nil {
-			return false
-		}
-		p := decode[corev1.Pod](j.t, raw)
-		return string(p.UID) != before.PodUID && p.Status.Phase == corev1.PodRunning
-	})
-	j.kube("wait", "--for=condition=Ready", "pod/"+original.SandboxName, "--timeout=60s")
-	after := j.storage(original, true)
-	if after.PodUID == before.PodUID || after.SandboxUID != before.SandboxUID || after.ClaimUID != before.ClaimUID ||
-		after.VolumeUID != before.VolumeUID || after.Digest != before.Digest {
-		j.t.Fatal("unsaved workspace did not survive on the same PVC and PV")
-	}
-	j.kube("exec", original.SandboxName, "-c", "worker", "--", "/bin/sh", "-ec",
-		`test ! -e "/tmp/native-started-$MAO_POD_UID"; test ! -e "/tmp/mao-ready-$MAO_POD_UID"`)
-	j.save("pvc-replacement-before-connector.json", after)
-	j.kube("scale", "deployment/mao-v2", "--replicas=1")
-	j.kube("rollout", "status", "deployment/mao-v2", "--timeout=150s")
-	j.api = j.forwardHTTP()
-	j.request(j.api, http.MethodGet, "/readyz", "", nil, http.StatusOK)
-	_, replay := j.submit("pvc-pod-loss-before-push")
-	if !bytes.Equal(receipt, replay) {
-		j.t.Fatal("task receipt changed across storage failure")
-	}
-	current := j.running(id, 1)
-	if current.SessionID != original.SessionID || current.ExecutionID != original.ExecutionID {
-		j.t.Fatal("Pod-only recovery replaced the execution")
-	}
-	j.verifySandbox(current)
-
-	// Fail the actual connector before the first push. Restart the service
-	// between failures so the recovery budget and identities must survive replay.
-	// This attempt also has two direct Pod deletions: together these use all
-	// three recovery slots. verifyRestartLimit separately exercises repeated crashes.
-	creates := j.stats().Creates
-	for crash := 1; crash <= 1; crash++ {
-		prior := j.storage(current, true)
-		j.kube("scale", "deployment/mao-v2", "--replicas=0")
-		j.until("worker stopped for crash boundary", func() bool {
-			return j.kube("get", "pods", "-l", "orchestration.softcane.io/build=v2", "-o", "name") == ""
-		})
-		j.kube("exec", current.SandboxName, "-c", "worker", "--", "touch", "/tmp/fail-connector")
-		j.until("connector exited and Pod is Failed", func() bool {
-			raw, err := j.runKube("get", "pod", current.SandboxName, "-o", "json")
-			if err != nil {
-				return false
+	var after, prior storageProof
+	var current workflow.Member
+	baseline := j.stats()
+	plans.Run(j.t, j.evidence, "workspace", 0, func(action string) formal.Observation {
+		outcome := ""
+		switch action {
+		case "delete-pod":
+			j.kube("scale", "deployment/mao-v1", "--replicas=0")
+			j.until("all v1 workers stopped before unsaved Pod loss", func() bool {
+				return j.kube("get", "pods", "-l", "orchestration.softcane.io/build=v1", "-o", "name") == ""
+			})
+			j.deleteStorageResource("Pod", original.SandboxName, before.PodUID)
+			j.until("replacement Pod has a new UID and is running", func() bool {
+				raw, err := j.runKube("get", "pod", original.SandboxName, "-o", "json")
+				if err != nil {
+					return false
+				}
+				p := decode[corev1.Pod](j.t, raw)
+				return string(p.UID) != before.PodUID && p.Status.Phase == corev1.PodRunning
+			})
+			j.kube("wait", "--for=condition=Ready", "pod/"+original.SandboxName, "--timeout=60s")
+			after = j.storage(original, true)
+			if after.PodUID == before.PodUID || after.SandboxUID != before.SandboxUID || after.ClaimUID != before.ClaimUID ||
+				after.VolumeUID != before.VolumeUID || after.Digest != before.Digest {
+				j.t.Fatal("unsaved workspace did not survive on the same PVC and PV")
 			}
-			pod := decode[corev1.Pod](j.t, raw)
-			return string(pod.UID) == prior.PodUID && pod.Status.Phase == corev1.PodFailed
-		})
-		j.kube("scale", "deployment/mao-v2", "--replicas=1")
-		j.kube("rollout", "status", "deployment/mao-v2", "--timeout=150s")
-		j.api = j.forwardHTTP()
-		j.until("failed Pod automatically replaced", func() bool {
-			raw, err := j.runKube("get", "pod", current.SandboxName, "-o", "json")
-			if err != nil {
-				return false
-			}
-			pod := decode[corev1.Pod](j.t, raw)
-			return string(pod.UID) != prior.PodUID && pod.Status.Phase == corev1.PodRunning
-		})
-		j.verifySandbox(current)
-		recovered := j.storage(current, true)
-		if recovered.SandboxUID != prior.SandboxUID || recovered.ClaimUID != prior.ClaimUID || recovered.VolumeUID != prior.VolumeUID || recovered.Digest != prior.Digest {
-			j.t.Fatal("automatic restart lost persistent identity or unsaved bytes")
-		}
-		next := j.running(id, 1)
-		if next.SessionID != original.SessionID || next.ExecutionID != original.ExecutionID || j.stats().Creates != creates {
-			j.t.Fatal("automatic Pod recovery duplicated provider work")
-		}
-		j.save(fmt.Sprintf("pvc-automatic-crash-%d.json", crash), map[string]any{"before": prior, "after": recovered, "same_session": true, "provider_creates": creates})
-	}
+			j.kube("exec", original.SandboxName, "-c", "worker", "--", "/bin/sh", "-ec",
+				`test ! -e "/tmp/native-started-$MAO_POD_UID"; test ! -e "/tmp/mao-ready-$MAO_POD_UID"`)
+			j.save("pvc-replacement-before-connector.json", after)
 
+			outcome = "gated-same-volume"
+		case "restart":
+			j.kube("scale", "deployment/mao-v1", "--replicas=1")
+			j.kube("rollout", "status", "deployment/mao-v1", "--timeout=150s")
+			j.api = j.forwardHTTP()
+			j.request(j.api, http.MethodGet, "/readyz", "", nil, http.StatusOK)
+			_, replay := j.submit("pvc-pod-loss-before-push")
+			if !bytes.Equal(receipt, replay) {
+				j.t.Fatal("task receipt changed across storage failure")
+			}
+			current = j.running(id, 1)
+			if current.SessionID != original.SessionID || current.ExecutionID != original.ExecutionID {
+				j.t.Fatal("Pod-only recovery replaced the execution")
+			}
+			j.verifySandbox(current)
+
+			outcome = "same-execution"
+		case "crash-connector":
+			prior = j.storage(current, true)
+			j.kube("scale", "deployment/mao-v1", "--replicas=0")
+			j.until("worker stopped for crash boundary", func() bool {
+				return j.kube("get", "pods", "-l", "orchestration.softcane.io/build=v1", "-o", "name") == ""
+			})
+			j.kube("exec", current.SandboxName, "-c", "worker", "--", "touch", "/tmp/fail-connector")
+			j.until("connector exited and Pod is Failed", func() bool {
+				raw, err := j.runKube("get", "pod", current.SandboxName, "-o", "json")
+				if err != nil {
+					return false
+				}
+				pod := decode[corev1.Pod](j.t, raw)
+				return string(pod.UID) == prior.PodUID && pod.Status.Phase == corev1.PodFailed
+			})
+
+			outcome = "failed"
+		case "recover":
+			j.kube("scale", "deployment/mao-v1", "--replicas=1")
+			j.kube("rollout", "status", "deployment/mao-v1", "--timeout=150s")
+			j.api = j.forwardHTTP()
+			j.until("failed Pod automatically replaced", func() bool {
+				raw, err := j.runKube("get", "pod", current.SandboxName, "-o", "json")
+				if err != nil {
+					return false
+				}
+				pod := decode[corev1.Pod](j.t, raw)
+				return string(pod.UID) != prior.PodUID && pod.Status.Phase == corev1.PodRunning
+			})
+			j.verifySandbox(current)
+			recovered := j.storage(current, true)
+			if recovered.SandboxUID != prior.SandboxUID || recovered.ClaimUID != prior.ClaimUID || recovered.VolumeUID != prior.VolumeUID || recovered.Digest != prior.Digest {
+				j.t.Fatal("automatic restart lost persistent identity or unsaved bytes")
+			}
+			next := j.running(id, 1)
+			if next.SessionID != original.SessionID || next.ExecutionID != original.ExecutionID || j.stats().Creates != baseline.Creates {
+				j.t.Fatal("automatic Pod recovery duplicated provider work")
+			}
+			j.save("pvc-automatic-crash-1.json", map[string]any{"before": prior, "after": recovered, "same_session": true, "provider_creates": baseline.Creates})
+
+			outcome = "preserved"
+		default:
+			j.t.Fatalf("unsupported workspace action %q", action)
+		}
+		stats := j.stats()
+		return formal.Observation{Result: outcome, Creates: stats.Creates - baseline.Creates, Deletes: stats.Deletes - baseline.Deletes}
+	})
 	// Push a tested Git commit, then destroy the entire Sandbox and its PVC.
 	// A new execution must recover the saved files onto a different allocation.
 	j.plan(current)

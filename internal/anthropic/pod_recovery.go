@@ -113,11 +113,11 @@ func (c *Client) InterruptedToolSettled(ctx context.Context, req task.CreateRequ
 // intent first and confirms acceptance from native history before replacing Pod.
 func (c *Client) ReportInterruptedTool(ctx context.Context, req task.CreateRequest, id string, claim task.Claim, call task.InterruptedTool) error {
 	if !nativeID.MatchString(call.ID) || !nativeWorkerTool(call.Name) || claim.SessionID != id {
-		return task.ReplyNotDispatched(task.ErrInvalid)
+		return task.MutationNotDispatched(task.ErrInvalid)
 	}
 	settled, err := c.InterruptedToolSettled(ctx, req, id, claim, call)
 	if err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	if settled {
 		return nil
@@ -126,7 +126,7 @@ func (c *Client) ReportInterruptedTool(ctx context.Context, req task.CreateReque
 	// application API key used to verify ownership above.
 	token, err := recoverySessionToken(claim.Secret)
 	if err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	scoped := *c
 	scoped.apiKey = token

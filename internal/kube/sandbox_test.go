@@ -3,6 +3,7 @@ package kube
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
@@ -131,13 +132,11 @@ func TestComputeCreatesUpstreamSandboxWithoutOperator(t *testing.T) {
 	}
 }
 
-func TestComputeReconcilesSandboxCreatedBeforeAnthropicIdleOverride(t *testing.T) {
-	t.Parallel()
+func TestComputeRejectsChangedConnectorArgs(t *testing.T) {
 	record := testRecord()
 	c := testClient(t)
 	compute := NewCompute(c)
 	launchCompute(t, compute, &record)
-
 	sandbox := blankSandbox()
 	key := client.ObjectKey{Namespace: record.Namespace, Name: record.SandboxName}
 	if err := c.Get(t.Context(), key, sandbox); err != nil {
@@ -148,55 +147,17 @@ func TestComputeReconcilesSandboxCreatedBeforeAnthropicIdleOverride(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	setArgs := func(args []any) {
-		t.Helper()
-		containers[0].(map[string]any)["args"] = args
-		if err := unstructured.SetNestedSlice(sandbox.Object, containers, path...); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Update(t.Context(), sandbox); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	setArgs([]any{"--workdir", "/workspace", "--max-idle=1s"})
-	if _, err := compute.Ensure(t.Context(), record); err == nil {
-		t.Fatal("foreign connector arguments were accepted")
-	}
-	setArgs([]any{"--workdir", "/workspace"})
-	foreign := record
-	foreign.SandboxUID = "another-sandbox"
-	if _, err := compute.Ensure(t.Context(), foreign); err == nil {
-		t.Fatal("previous connector arguments bypassed the pinned Sandbox UID")
-	}
-	for _, pinned := range []bool{false, true} {
-		candidate := record
-		if !pinned {
-			candidate.SandboxUID = ""
-		}
-		if observation, err := compute.Ensure(t.Context(), candidate); err != nil || observation.UID != record.SandboxUID {
-			t.Fatalf("previous connector arguments were rejected with pinned=%t: %v", pinned, err)
-		}
-	}
-	if err := c.Get(t.Context(), key, sandbox); err != nil {
+	containers[0].(map[string]any)["args"] = []any{"--workdir", "/workspace"}
+	if err := unstructured.SetNestedSlice(sandbox.Object, containers, path...); err != nil {
 		t.Fatal(err)
 	}
-	persisted, _, err := unstructured.NestedSlice(sandbox.Object, path...)
-	if err != nil {
+	if err := c.Update(t.Context(), sandbox); err != nil {
 		t.Fatal(err)
 	}
-	args, _, err := unstructured.NestedStringSlice(persisted[0].(map[string]any), "args")
-	if err != nil || !slices.Equal(args, []string{"--workdir", "/workspace"}) {
-		t.Fatalf("previous connector arguments were rewritten: %q, err=%v", args, err)
+	if _, err := compute.Ensure(t.Context(), record); !errors.Is(err, task.ErrConflict) {
+		t.Fatalf("changed connector arguments accepted: %v", err)
 	}
-	for range 4 {
-		done, err := compute.Delete(t.Context(), record)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if done {
-			return
-		}
+	if _, err := compute.Delete(t.Context(), record); !errors.Is(err, task.ErrConflict) {
+		t.Fatalf("Sandbox with changed connector arguments released: %v", err)
 	}
-	t.Fatal("legacy Sandbox could not be cleaned up")
 }

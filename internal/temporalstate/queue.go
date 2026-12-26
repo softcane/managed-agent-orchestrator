@@ -15,6 +15,7 @@ import (
 // QueueState is a durable reservation of a provider-native environment. It has no
 // expiry: an ambiguous claim stays quarantined across task closure and restarts.
 type QueueState struct {
+	Rejected    map[string]int64           `json:"rejected,omitempty"`
 	Retired     map[string]bool            `json:"retired"`
 	RetiredWork map[string]QueueRetirement `json:"retired_work,omitempty"`
 	Owner       string                     `json:"owner"`
@@ -33,6 +34,11 @@ func QueueWorkflow(ctx workflow.Context, state QueueState) error {
 	if state.Retired == nil {
 		state.Retired = make(map[string]bool)
 	}
+	if err := workflow.SetUpdateHandler(ctx, poolUpdate, func(_ workflow.Context, req PoolRequest) (bool, error) {
+		return state.tryPool(req), nil
+	}); err != nil {
+		return err
+	}
 	if err := workflow.SetUpdateHandler(ctx, "reserve", func(_ workflow.Context, cmd QueueCommand) (bool, error) {
 		state.Changes++
 		if cmd.Owner == "" {
@@ -40,6 +46,7 @@ func QueueWorkflow(ctx workflow.Context, state QueueState) error {
 		}
 		if cmd.Release {
 			state.Retired[cmd.Owner] = true
+			delete(state.Rejected, cmd.Owner)
 			if state.Owner == cmd.Owner {
 				if r := cmd.Retirement; r != nil && r.valid() && r.owner() == cmd.Owner {
 					if state.RetiredWork == nil {
@@ -107,9 +114,8 @@ func (s *Client) releaseQueue(ctx context.Context, r task.Record) error {
 }
 func (s *Client) queue(ctx context.Context, r task.Record, release bool) error {
 	id := queueID(r)
-	_, err := s.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: s.config.TaskQueue, WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE, WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING}, QueueWorkflowName, QueueState{})
-	if err != nil {
-		return classify(err)
+	if err := s.startQueue(ctx, id); err != nil {
+		return err
 	}
 	command := QueueCommand{Owner: r.Namespace + "/" + r.ID, Release: release}
 	if release {
@@ -133,4 +139,12 @@ func (s *Client) queue(ctx context.Context, r task.Record, release bool) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func (s *Client) startQueue(ctx context.Context, id string) error {
+	_, err := s.client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: id, TaskQueue: s.config.TaskQueue, WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE, WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING}, QueueWorkflowName, QueueState{})
+	if err != nil {
+		return classify(err)
+	}
+	return nil
 }

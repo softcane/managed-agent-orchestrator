@@ -64,8 +64,9 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	other.Namespace = "team-b"
 	other.ID = "execution-two"
 	other.Workflow.Binding.Account = "alias-two"
+	other.Workflow.Binding.ProfileName = "alternate-profile"
 	if queueID(other) != id {
-		t.Fatal("account aliases or task namespaces split the native queue")
+		t.Fatal("profile, account alias or task namespace split the native queue")
 	}
 	for i := 0; i < 210; i++ {
 		if command(QueueCommand{Owner: other.Namespace + "/" + other.ID}) {
@@ -88,6 +89,35 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	if command(QueueCommand{Owner: other.Namespace + "/" + other.ID}) {
 		t.Fatal("worker restart released unresolved reservation")
 	}
+	// A new admission with a different native environment can proceed
+	// without editing the held execution or freeing its original queue.
+	spare := other
+	spare.ID = "fresh-admission"
+	spare.Workflow.Binding.EnvironmentID = "standby-" + rand.Text()
+	spareID := queueID(spare)
+	if spareID == id {
+		t.Fatal("distinct environment shares the quarantined queue")
+	}
+	defer func() { _ = c.TerminateWorkflow(context.WithoutCancel(ctx), spareID, "", "test teardown") }()
+	if err := store.reserveQueue(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []task.Record{record, spare} {
+		value, err := c.QueryWorkflow(ctx, queueID(check), "", "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual string
+		if err := value.Get(&actual); err != nil || actual != check.Namespace+"/"+check.ID {
+			t.Fatal("the two environments did not retain independent owners")
+		}
+	}
+	if err := store.releaseQueue(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	if command(QueueCommand{Owner: other.Namespace + "/" + other.ID}) {
+		t.Fatal("standby cleanup released the original reservation")
+	}
 	if !command(QueueCommand{Owner: record.Namespace + "/" + record.ID, Release: true}) {
 		t.Fatal("owner release rejected")
 	}
@@ -108,6 +138,10 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	prior.SessionID = "prior_session"
 	prior.Claim = task.Claim{ID: "prior_work", SessionID: prior.SessionID}
 	prior.ClaimAttempted, prior.ClaimAcknowledged = true, true
+	prior.ClaimObservation = &task.PollObservation{
+		Received: true, HTTPStatus: 200, WorkID: prior.Claim.ID, SessionID: prior.SessionID,
+		EnvironmentID: prior.Workflow.Binding.EnvironmentID, State: "starting", SecretPresent: true,
+	}
 	if err := store.reserveQueue(ctx, prior); err != nil {
 		t.Fatal(err)
 	}

@@ -100,20 +100,9 @@ if [[ "$operation" == render ]]; then
   exit
 fi
 
-existing=$("${kube[@]}" get deployment "mao-$build" --ignore-not-found -o jsonpath='{.spec.template.spec.containers[?(@.name=="orchestrator")].image}')
-[[ -z "$existing" || "$existing" == "$image" ]] || die "This Build ID already belongs to a different image. Choose a fresh Build ID."
-
-# Create the shared PVC and Service once. Subsequent builds preserve existing
-# storage and leave the Service selector under the operator's rollout control.
-claim=$("${kube[@]}" get pvc mao-data --ignore-not-found -o jsonpath='{.spec.storageClassName}{"|"}{.spec.accessModes[*]}')
-if [[ -z "$claim" ]]; then
-  render storage.yaml | "${kube[@]}" create -f -
-else
-  [[ " ${claim#*|} " == *" $access_mode "* ]] || die "Existing mao-data PVC uses a different access mode."
-  [[ -z "$storage_class" || "${claim%%|*}" == "$storage_class" ]] || die "Existing mao-data PVC uses a different StorageClass."
-fi
-render network-policy.yaml | "${kube[@]}" apply -f -
-render deployment.yaml | "${kube[@]}" apply -f -
-if [[ -z $("${kube[@]}" get service mao-http --ignore-not-found -o name) ]]; then
-  render service.yaml | "${kube[@]}" create -f -
-fi
+# A second build must never adopt an existing installation or its data.
+existing=$("${kube[@]}" get service/mao-http pvc/mao-data networkpolicy/mao-http --ignore-not-found -o name)
+workers=$("${kube[@]}" get deployments -l app.kubernetes.io/name=managed-agent-orchestrator -o name)
+[[ -z "$existing" && -z "$workers" ]] || die "This alpha requires a fresh installation. See docs/deployment.md."
+render storage.yaml network-policy.yaml service.yaml | "${kube[@]}" create -f -
+render deployment.yaml | "${kube[@]}" create -f -

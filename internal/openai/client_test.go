@@ -158,6 +158,14 @@ func fixtureSessionResponse(req task.CreateRequest, status string) sessionResour
 	}
 }
 
+func TestVerifyRequiresExplicitComputeMode(t *testing.T) {
+	t.Parallel()
+	_, client := newFixture(t)
+	if _, err := client.Verify(t.Context(), fixtureBinding("")); !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("missing compute mode error = %v", err)
+	}
+}
+
 func TestHostedAndSelfHostedCreate(t *testing.T) {
 	for _, mode := range []string{task.Hosted, task.SelfHosted} {
 		t.Run(mode, func(t *testing.T) {

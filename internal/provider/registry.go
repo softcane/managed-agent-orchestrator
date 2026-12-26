@@ -27,7 +27,6 @@ type Registry struct {
 var _ task.TeamRuntime = (*Registry)(nil)
 var _ task.InspectionRuntime = (*Registry)(nil)
 var _ task.ClaimInspector = (*Registry)(nil)
-var _ task.ClaimObserver = (*Registry)(nil)
 var _ task.RetiredClaimPolicy = (*Registry)(nil)
 var _ task.RetiredClaimInspector = (*Registry)(nil)
 
@@ -103,31 +102,13 @@ func (r *Registry) Find(ctx context.Context, req task.CreateRequest) (task.Sessi
 	return runtime.Find(ctx, req)
 }
 
-// Claim claims work within the accepted environment.
-func (r *Registry) Claim(ctx context.Context, binding task.Binding) (task.Claim, bool, error) {
-	runtime, err := r.lookup(binding, true)
-	if err != nil {
-		return task.Claim{}, false, err
-	}
-	return runtime.Claim(ctx, binding)
-}
-
-// ObserveClaim forwards optional safe poll evidence without retrying the poll.
-// An adapter without an evidence interface receives exactly one Claim call. Its definitive no-work
-// contract becomes an explicit empty receipt; HTTPStatus 200 is synthetic there.
+// ObserveClaim forwards the poll and its evidence from the accepted account.
 func (r *Registry) ObserveClaim(ctx context.Context, binding task.Binding) (task.Claim, bool, task.PollObservation, error) {
 	runtime, err := r.lookup(binding, true)
 	if err != nil {
 		return task.Claim{}, false, task.PollObservation{}, err
 	}
-	if observer, ok := runtime.(task.ClaimObserver); ok {
-		return observer.ObserveClaim(ctx, binding)
-	}
-	claim, found, err := runtime.Claim(ctx, binding)
-	if err == nil && !found && claim == (task.Claim{}) {
-		return claim, false, task.PollObservation{Received: true, HTTPStatus: 200, Failure: "empty"}, nil
-	}
-	return claim, found, task.PollObservation{}, err
+	return runtime.ObserveClaim(ctx, binding)
 }
 
 // KnownRetiredClaim checks only the frozen account's explicit retirement policy.

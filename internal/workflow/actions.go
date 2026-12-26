@@ -35,7 +35,10 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 		if m.SessionID == "" || m.State == task.Closed || m.State == task.Held || m.StopRequested {
 			continue
 		}
-		child, err := e.executions.Get(ctx, r.Namespace, memberExecutionID(m))
+		if m.ExecutionID == "" || m.Attempt < 1 {
+			return task.ErrConflict
+		}
+		child, err := e.executions.Get(ctx, r.Namespace, m.ExecutionID)
 		if err != nil {
 			return err
 		}
@@ -56,7 +59,7 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 			}
 			continue
 		}
-		if r.ExecutionBackend == "temporal" && child.RuntimeTerminal && terminalCallsSaved(*r, m, calls, processed) {
+		if child.RuntimeTerminal && terminalCallsSaved(*r, m, calls, processed) {
 			needsRecovery := memberNeedsContinuation(*r, m) || unconfirmedInbound(*r, m.ID)
 			if m.Role != "coordinator" || needsRecovery {
 				index := memberIndex(*r, m.ID)
@@ -103,7 +106,7 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 				}
 				break
 			}
-			id := "action-" + hash([]string{r.ID, memberExecutionID(m), call.TurnID, call.ID})[:32]
+			id := "action-" + hash([]string{r.ID, m.ExecutionID, call.TurnID, call.ID})[:32]
 			if index, exists := processed[id]; exists {
 				previous := r.Actions[index].Reply.Call
 				if previous.Name != call.Name || !sameArguments(previous.Arguments, call.Arguments) {
@@ -159,22 +162,14 @@ func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, cal
 	if m.Workflow.CloseAfterResult && m.ResultID != "" && call.Name != "workflow_status" && call.Name != "workflow_read_message" {
 		return "", nil, errors.New("this one-shot assignment has already submitted its terminal result")
 	}
-	if r.ExecutionBackend == "temporal" {
-		if m.ExecutionID == "" || m.Attempt < 1 {
-			return "", nil, task.ErrConflict
-		}
 		if e.Tools == nil {
 			return "", nil, errors.New("durable tool permissions are unavailable")
 		}
 		if err := e.Tools.Validate(ctx, *r, m, call); err != nil {
 			return "", nil, errors.New("durable tool permission denied")
 		}
-	}
 	switch call.Name {
 	case "workflow_plan", "workflow_question", "workflow_review", "workflow_evidence":
-		if r.ExecutionBackend != "temporal" || e.Tools == nil {
-			return "", nil, errors.New("durable tool is not configured for this task")
-		}
 		content, err := e.Tools.HandleTool(ctx, r.Namespace, r.ID, m.ID, m.Attempt, id, call)
 		if err != nil {
 			if errors.Is(err, task.ErrUnavailable) || errors.Is(err, task.ErrUnknown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -294,12 +289,10 @@ func (e *Engine) delegate(r *Record, sender Member, id, args string) (string, *R
 			instructions += "\nThe Git workboard is repos/" + r.WorkBoard.Repository + "/" + r.WorkBoard.Path + ". Commit workboard updates with your assignment changes."
 		}
 	}
-	spec := task.Workflow{Repositories: checkouts, InspectionRetention: r.Workflow.InspectionRetention, ContractVersion: r.Workflow.ContractVersion, Timeout: r.Workflow.Timeout, Name: r.Workflow.Name, UID: r.Workflow.UID, Generation: r.Workflow.Generation, Role: role.Name, Binding: binding, Instructions: instructions, OutputKinds: role.OutputKinds, CloseAfterResult: role.CloseAfterResult}
+	spec := task.Workflow{Repositories: checkouts, InspectionRetention: r.Workflow.InspectionRetention, Timeout: r.Workflow.Timeout, Name: r.Workflow.Name, UID: r.Workflow.UID, Generation: r.Workflow.Generation, Role: role.Name, Binding: binding, Instructions: instructions, OutputKinds: role.OutputKinds, CloseAfterResult: role.CloseAfterResult}
 	assigned := Member{ID: member, ParentMemberID: sender.ID, Role: role.Name, WorkKey: input.WorkKey, Text: text, Workflow: spec, Dependencies: input.Dependencies, Depth: sender.Depth + 1, CreatedAt: e.Now().UTC(), State: task.Accepted}
-	if r.ExecutionBackend == "temporal" {
-		assigned.Attempt = 1
-		assigned.ExecutionID = executionID(assigned.ID, 1)
-	}
+	assigned.Attempt = 1
+	assigned.ExecutionID = executionID(assigned.ID, assigned.Attempt)
 	r.Members = append(r.Members, assigned)
 	r.WorkRevision++
 	r.State = "running"
@@ -517,7 +510,7 @@ func terminalCallsSaved(r Record, m Member, calls []task.ToolCall, processed map
 		if call.ID == "" || len(call.Arguments) > 1<<20 {
 			return false
 		}
-		id := "action-" + hash([]string{r.ID, memberExecutionID(m), call.TurnID, call.ID})[:32]
+		id := "action-" + hash([]string{r.ID, m.ExecutionID, call.TurnID, call.ID})[:32]
 		index, exists := processed[id]
 		if !exists {
 			return false

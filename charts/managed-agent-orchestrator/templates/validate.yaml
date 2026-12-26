@@ -1,44 +1,13 @@
-{{- $active := required "Set activeBuild and at least one workers entry; see docs/helm-installation.md" .Values.activeBuild -}}
-{{- if and .Release.IsInstall (ne (len .Values.workers) 1) -}}
-  {{- fail "Install exactly one worker build initially to establish Temporal routing, then add other builds through an upgrade" -}}
+{{- if .Release.IsUpgrade -}}
+  {{- fail "This alpha requires a fresh installation. See docs/helm-installation.md" -}}
 {{- end -}}
-{{- if not (hasKey .Values.workers $active) -}}{{ fail "activeBuild must name a configured worker" }}{{- end -}}
-{{- if and (hasKey (index .Values.workers $active) "replicas") (eq (int (index .Values.workers $active).replicas) 0) -}}{{ fail "activeBuild must have a running replica" }}{{- end -}}
-{{- $service := lookup "v1" "Service" .Release.Namespace "mao-http" -}}
-{{- if and $service (ne (index $service.spec.selector "orchestration.softcane.io/build") $active) -}}
-  {{- fail "Promote through worker-rollout.sh first, then set activeBuild to the confirmed Service build" -}}
+{{- $worker := .Values.worker -}}
+{{- range $volume := $worker.extraVolumes -}}
+  {{- if has $volume.name (list "config" "data" "tmp") -}}{{ fail "extraVolumes cannot replace config, data or tmp" }}{{- end -}}
 {{- end -}}
-{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" -}}
-{{- range $deployment := $deployments.items -}}
-  {{- if eq (index (default dict $deployment.metadata.labels) "app.kubernetes.io/instance") $.Release.Name -}}
-    {{- $build := index (default dict $deployment.metadata.labels) "orchestration.softcane.io/build" -}}
-    {{- if and $build (not (hasKey $.Values.workers $build)) (gt (int $deployment.spec.replicas) 0) -}}
-      {{- fail (printf "Build %s is still running; verify Temporal drainage and retire it before removing its values entry" $build) -}}
-    {{- end -}}
-  {{- end -}}
+{{- range $env := $worker.extraEnv -}}
+  {{- if has $env.name (list "MAO_NAMESPACE" "MAO_BUILD" "MAO_TEMPORAL_ADDRESS" "MAO_TEMPORAL_NAMESPACE") -}}{{ fail "extraEnv cannot override installation identity" }}{{- end -}}
 {{- end -}}
-{{- range $build, $worker := .Values.workers -}}
-  {{- $existing := lookup "apps/v1" "Deployment" $.Release.Namespace (printf "mao-%s" $build) -}}
-  {{- if and $existing (ne (index $existing.spec.template.spec.containers 0).image $worker.image) -}}
-    {{- fail (printf "Build %s already uses another image; choose a fresh immutable Build ID" $build) -}}
-  {{- end -}}
-  {{- if $existing -}}
-    {{- if and (hasKey $worker "replicas") (eq (int $worker.replicas) 0) (gt (int $existing.spec.replicas) 0) -}}
-      {{- fail (printf "Retire build %s through worker-rollout.sh before setting replicas to zero" $build) -}}
-    {{- end -}}
-    {{- range $volume := $existing.spec.template.spec.volumes -}}
-      {{- if and (eq $volume.name "data") (ne $volume.persistentVolumeClaim.claimName (default "mao-data" $.Values.storage.existingClaim)) -}}
-        {{- fail "The artifact claim cannot change while reusing an existing worker build" -}}
-      {{- end -}}
-    {{- end -}}
-  {{- end -}}
-  {{- range $volume := $worker.extraVolumes -}}
-    {{- if has $volume.name (list "config" "data" "tmp") -}}{{ fail "extraVolumes cannot replace config, data or tmp" }}{{- end -}}
-  {{- end -}}
-  {{- range $env := $worker.extraEnv -}}
-    {{- if has $env.name (list "MAO_NAMESPACE" "MAO_BUILD" "MAO_TEMPORAL_ADDRESS" "MAO_TEMPORAL_NAMESPACE") -}}{{ fail "extraEnv cannot override installation identity" }}{{- end -}}
-  {{- end -}}
-  {{- range $sidecar := $worker.sidecars -}}
-    {{- if eq $sidecar.name "orchestrator" -}}{{ fail "sidecars cannot replace the orchestrator" }}{{- end -}}
-  {{- end -}}
+{{- range $sidecar := $worker.sidecars -}}
+  {{- if eq $sidecar.name "orchestrator" -}}{{ fail "sidecars cannot replace the orchestrator" }}{{- end -}}
 {{- end -}}

@@ -12,6 +12,10 @@ case "${1:-}" in
     ;;
   "")
     tools+=(jq temporal yq)
+    if [[ -z "${TLA_JAR:-}" ]]; then
+      TLA_JAR=$(make -s --no-print-directory tlc-path)
+      export TLA_JAR
+    fi
     export MAO_OPERATIONAL_NAMESPACE=mao-journey
     ;;
   *) echo "Usage: $0 [--workspace-only]" >&2; exit 1 ;;
@@ -29,15 +33,14 @@ evidence="$MAO_OPERATIONAL_EVIDENCE"
 export KUBECONFIG="$scratch/kubeconfig"
 export MAO_OPERATIONAL_CONTEXT="kind-$cluster"
 export MAO_OPERATIONAL_FIXTURE_IMAGE="$cluster:fixture"
-export MAO_OPERATIONAL_IMAGE_V1="$cluster:v1"
-export MAO_OPERATIONAL_IMAGE_V2="$cluster:v2"
-export MAO_OPERATIONAL_DEPLOY_PATCH="$scratch/deploy-patch.json"
+export MAO_OPERATIONAL_IMAGE="$cluster:v1"
+deploy_patch="$scratch/deploy-patch.json"
 k() { kubectl --context "$MAO_OPERATIONAL_CONTEXT" "$@"; }
 kn() { k --namespace "$MAO_OPERATIONAL_NAMESPACE" "$@"; }
 cluster_owned=false
 targets=("$MAO_OPERATIONAL_FIXTURE_IMAGE")
 if [[ ${1:-} != --workspace-only ]]; then
-  targets+=("$MAO_OPERATIONAL_IMAGE_V1" "$MAO_OPERATIONAL_IMAGE_V2")
+  targets+=("$MAO_OPERATIONAL_IMAGE")
 fi
 images=("")
 cleanup() {
@@ -47,7 +50,6 @@ cleanup() {
     kn get deployments,pods,sandboxes,networkpolicies,pvc -o wide > "$evidence/final-resources.txt" 2>&1 || true
     kn get events --sort-by=.lastTimestamp > "$evidence/events.txt" 2>&1 || true
     kn logs deployment/mao-v1 -c orchestrator > "$evidence/orchestrator-v1.log" 2>&1 || true
-    kn logs deployment/mao-v2 -c orchestrator > "$evidence/orchestrator-v2.log" 2>&1 || true
     kn logs deployment/temporal > "$evidence/temporal-runtime.log" 2>&1 || true
     kn logs deployment/mao-simulator > "$evidence/simulator-runtime.log" 2>&1 || true
     kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" > "$evidence/cluster-cleanup.log" 2>&1 || clean=false
@@ -134,10 +136,9 @@ done
 # termination signal is delivered between Docker exit and the next shell line.
 images=("${targets[@]}")
 docker build --tag "$MAO_OPERATIONAL_FIXTURE_IMAGE" "$scratch/image" > "$evidence/fixture-image.log" 2>&1
-for image in "${images[@]:1}"; do
-  version=${image##*:}
-  docker build --build-arg "BUILD_VERSION=$version" --tag "$image" . > "$evidence/orchestrator-$version-build.log" 2>&1
-done
+if [[ ${1:-} != --workspace-only ]]; then
+  docker build --build-arg BUILD_VERSION=v1 --tag "$MAO_OPERATIONAL_IMAGE" . > "$evidence/orchestrator-v1-build.log" 2>&1
+fi
 kind load docker-image "${images[@]}" --name "$cluster" > "$evidence/image-load.log" 2>&1
 
 k create namespace "$MAO_OPERATIONAL_NAMESPACE" > "$evidence/namespace-install.log"
@@ -169,21 +170,23 @@ kn create secret generic openai-executor --from-literal=key=fixture-connector-ke
 kn create secret generic project-git --from-literal=token=fixture-git-calculator-write
 kn create secret generic fixture-connector --from-literal=key=fixture-connector-key
 kn create secret generic fixture-claude-environment --from-literal=key=fixture-claude-environment-key
+kn create secret generic fixture-claude-standby --from-literal=key=fixture-standby-key
 openssl rand -base64 32 | tr -d '\n' > "$scratch/fixture-key"
 kn create secret generic mao-secrets --from-file=ORCHESTRATOR_ENCRYPTION_KEY="$scratch/fixture-key" \
   --from-literal=OPENAI_API_KEY=fixture-openai-key \
   --from-literal=FIXTURE_OPENAI_API_KEY=fixture-openai-key \
   --from-literal=FIXTURE_CLAUDE_API_KEY=fixture-claude-key \
+  --from-literal=FIXTURE_CLAUDE_STANDBY_KEY=fixture-standby-key \
   --from-literal=FIXTURE_CLAUDE_ENV_KEY=fixture-claude-environment-key
 cat > "$scratch/providers.json" <<'JSON'
-{"accounts":[{"name":"fixture","provider":"openai","apiKeyEnv":"FIXTURE_OPENAI_API_KEY","baseURL":"https://mao-simulator:8443"},{"name":"fixture","provider":"anthropic","apiKeyEnv":"FIXTURE_CLAUDE_API_KEY","baseURL":"https://mao-simulator:8443","environmentKeys":{"fixture_self_hosted":"FIXTURE_CLAUDE_ENV_KEY"}}]}
+{"accounts":[{"name":"fixture","provider":"openai","apiKeyEnv":"FIXTURE_OPENAI_API_KEY","baseURL":"https://mao-simulator:8443"},{"name":"fixture","provider":"anthropic","apiKeyEnv":"FIXTURE_CLAUDE_API_KEY","baseURL":"https://mao-simulator:8443","environmentKeys":{"fixture_self_hosted":"FIXTURE_CLAUDE_ENV_KEY","fixture_self_hosted_standby":"FIXTURE_CLAUDE_STANDBY_KEY"}}]}
 JSON
 jq --slurpfile example config/first-task/providers.json \
   '.accounts += ($example[0].accounts | map(.baseURL = "https://mao-simulator:8443"))' \
   "$scratch/providers.json" > "$scratch/all-providers.json"
 kn create configmap mao-config --from-file=providers.json="$scratch/all-providers.json" \
   --from-literal=temporal-address=temporal:7233 --from-literal=temporal-namespace=default
-cat > "$MAO_OPERATIONAL_DEPLOY_PATCH" <<'JSON'
+cat > "$deploy_patch" <<'JSON'
 [
   {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--git-allowed-host=mao-simulator:8443"},
   {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--git-ca-file=/fixture-tls/ca.crt"},
@@ -202,7 +205,7 @@ OPENAI_AGENT_ID=fixture_first OPENAI_WORKER_IMAGE="$MAO_OPERATIONAL_FIXTURE_IMAG
   )' | kn apply -f - >> "$evidence/catalog-install.log"
 kn rollout status deploy/temporal --timeout=180s >> "$evidence/services-install.log"
 
-MAO_DEPLOY_PATCH="$MAO_OPERATIONAL_DEPLOY_PATCH" ./hack/deploy.sh apply "$MAO_OPERATIONAL_CONTEXT" "$MAO_OPERATIONAL_NAMESPACE" v1 "$MAO_OPERATIONAL_IMAGE_V1" standard ReadWriteOnce > "$evidence/deploy-v1.log"
+MAO_DEPLOY_PATCH="$deploy_patch" ./hack/deploy.sh apply "$MAO_OPERATIONAL_CONTEXT" "$MAO_OPERATIONAL_NAMESPACE" v1 "$MAO_OPERATIONAL_IMAGE" standard ReadWriteOnce > "$evidence/deploy-v1.log"
 kn rollout status deploy/mao-v1 --timeout=180s >> "$evidence/deploy-v1.log"
 
 go test -count=1 -race -tags=integration ./test/operationaljourney -v 2>&1 | tee "$evidence/journey.log"

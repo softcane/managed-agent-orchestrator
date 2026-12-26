@@ -114,18 +114,8 @@ func TestClaimInspectionStaysInFrozenAccountAndNeverFallsBack(t *testing.T) {
 	}
 }
 
-type legacyClaimRuntime struct {
-	*routedRuntime
-	polls int
-}
-
-func (r *legacyClaimRuntime) Claim(context.Context, task.Binding) (task.Claim, bool, error) {
-	r.polls++
-	return task.Claim{}, false, nil
-}
-
 type observingRoutedRuntime struct {
-	*legacyClaimRuntime
+	*routedRuntime
 	observations int
 }
 
@@ -134,27 +124,22 @@ func (r *observingRoutedRuntime) ObserveClaim(context.Context, task.Binding) (ta
 	return task.Claim{ID: "retired-work", SessionID: "retired-session"}, false, task.PollObservation{Received: true, WorkID: "retired-work", SessionID: "retired-session", State: "stopped", Failure: "unexpected_state", HTTPStatus: 200}, task.ErrUnknown
 }
 
-func TestObservedPollRoutingPreservesEvidenceAndLegacyFallback(t *testing.T) {
+func TestObservedPollRoutingPreservesEvidence(t *testing.T) {
 	t.Parallel()
-	observed := &observingRoutedRuntime{legacyClaimRuntime: &legacyClaimRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}}
-	legacy := &legacyClaimRuntime{routedRuntime: &routedRuntime{scope: "scope-b"}}
-	registry, err := New([]Account{{Provider: "anthropic", Name: "observed", Runtime: observed}, {Provider: "anthropic", Name: "legacy", Runtime: legacy}})
+	observed := &observingRoutedRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}
+	registry, err := New([]Account{{Provider: "anthropic", Name: "observed", Runtime: observed}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	claim, found, evidence, err := registry.ObserveClaim(t.Context(), task.Binding{Provider: "anthropic", Account: "observed", RuntimeScope: "scope-a"})
 	if !errors.Is(err, task.ErrUnknown) || found || claim.ID != "retired-work" || evidence.WorkID != claim.ID || evidence.State != "stopped" || evidence.HTTPStatus != 200 {
-		t.Fatal("optional poll evidence was discarded by registry")
-	}
-	_, found, evidence, err = registry.ObserveClaim(t.Context(), task.Binding{Provider: "anthropic", Account: "legacy", RuntimeScope: "scope-b"})
-	if err != nil || found || !evidence.ConfirmsEmptyQueue() || legacy.polls != 1 {
-		t.Fatal("legacy fallback did not perform exactly one original poll")
+		t.Fatal("poll evidence was discarded by registry")
 	}
 	if _, _, _, err := registry.ObserveClaim(t.Context(), task.Binding{Provider: "anthropic", Account: "observed", RuntimeScope: "wrong"}); !errors.Is(err, task.ErrInvalid) {
 		t.Fatal("observation bypassed frozen account validation")
 	}
-	if observed.observations != 1 || observed.polls != 0 {
-		t.Fatal("optional observation duplicated a mutating poll")
+	if observed.observations != 1 {
+		t.Fatal("observation duplicated a mutating poll")
 	}
 }
 
@@ -176,8 +161,8 @@ func (r *retiredRoutedRuntime) VerifyRetiredClaim(context.Context, task.Binding,
 func TestRetirementPolicyAndReadbackStayInFrozenRuntime(t *testing.T) {
 	t.Parallel()
 	native := &retiredRoutedRuntime{routedRuntime: &routedRuntime{scope: "owned-scope"}}
-	legacy := &routedRuntime{scope: "legacy-scope"}
-	registry, err := New([]Account{{Provider: "anthropic", Name: "owned", Runtime: native}, {Provider: "anthropic", Name: "legacy", Runtime: legacy}})
+	unsupported := &routedRuntime{scope: "unsupported-scope"}
+	registry, err := New([]Account{{Provider: "anthropic", Name: "owned", Runtime: native}, {Provider: "anthropic", Name: "unsupported", Runtime: unsupported}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,14 +180,14 @@ func TestRetirementPolicyAndReadbackStayInFrozenRuntime(t *testing.T) {
 	if _, err := registry.VerifyRetiredClaim(t.Context(), binding, task.Claim{}); !errors.Is(err, task.ErrInvalid) {
 		t.Fatal("terminal readback bypassed frozen runtime scope")
 	}
-	binding = task.Binding{Provider: "anthropic", Account: "legacy", RuntimeScope: "legacy-scope"}
+	binding = task.Binding{Provider: "anthropic", Account: "unsupported", RuntimeScope: "unsupported-scope"}
 	if registry.KnownRetiredClaim(binding, task.PollObservation{}) {
 		t.Fatal("unsupported runtime implicitly authorized retirement")
 	}
 	if _, err := registry.VerifyRetiredClaim(t.Context(), binding, task.Claim{}); !errors.Is(err, task.ErrUnknown) {
 		t.Fatal("unsupported verifier did not retain uncertainty")
 	}
-	if native.policies != 1 || native.verifications != 1 || native.created != 0 || legacy.created != 0 {
+	if native.policies != 1 || native.verifications != 1 || native.created != 0 || unsupported.created != 0 {
 		t.Fatal("retirement readback reached another runtime or mutated native state")
 	}
 }

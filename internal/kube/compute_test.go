@@ -22,7 +22,7 @@ func testRecord() task.Record {
 	snapshot, _ := json.Marshal(template.Object["spec"])
 	return task.Record{ID: "id", Namespace: "research", SessionID: "session", ComputeAttempted: true,
 		Claim:    task.Claim{ID: "work", SessionID: "session", Secret: "synthetic-work-secret"},
-		Workflow: task.Workflow{Binding: task.Binding{Provider: anthropicProvider, EnvironmentID: "env", TemplateName: "template", TemplateUID: "template-uid", TemplateGeneration: 1, TemplateSpec: string(snapshot), ContainerName: "worker", CredentialRef: task.SecretReference{Name: "environment-key", Key: "key"}}},
+		Workflow: task.Workflow{Binding: task.Binding{Provider: anthropicProvider, Mode: task.SelfHosted, EnvironmentID: "env", TemplateName: "template", TemplateUID: "template-uid", TemplateGeneration: 1, TemplateSpec: string(snapshot), ContainerName: "worker", CredentialRef: task.SecretReference{Name: "environment-key", Key: "key"}}},
 	}
 }
 
@@ -187,9 +187,8 @@ func TestComputeDeleteWithoutIntent(t *testing.T) {
 		t.Fatal("cleanup required resources before intent")
 	}
 	record.ComputeAttempted = true
-	record.Claim.SessionID = "different-session"
-	if _, err := NewCompute(nil).Delete(t.Context(), record); !errors.Is(err, task.ErrConflict) {
-		t.Fatal("inconsistent work claim accepted")
+	if done, err := NewCompute(nil).Delete(t.Context(), record); done || !errors.Is(err, task.ErrConflict) {
+		t.Fatal("cleanup proceeded without the saved work secret")
 	}
 }
 

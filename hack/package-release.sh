@@ -38,8 +38,7 @@ paths = ['LICENSE', 'third_party/README.md', 'docs/image-licenses.md', 'go.mod',
          'docs/developer-onboarding.md', 'docs/first-task.md', 'docs/assets',
          'docs/running.md', 'docs/http-api.md', 'docs/durable-running.md',
          'config/workspace/README.md',
-         'hack/install-controllers.sh', 'hack/deploy.sh', 'hack/preflight.sh',
-         'hack/worker-rollout.sh']
+         'hack/install-controllers.sh', 'hack/deploy.sh', 'hack/preflight.sh']
 source = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD']).decode().strip()
 files = sorted({child for name in paths for child in ([root/name] if (root/name).is_file() else (root/name).rglob('*')) if child.is_file()})
 included = {str(p.relative_to(root)) for p in files}

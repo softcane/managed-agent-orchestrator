@@ -87,9 +87,10 @@ func (s *Simulator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.openAI(w, r)
 			return
 		}
-	case "Bearer " + ClaudeKey, "Bearer " + ClaudeEnvironmentKey:
-		if strings.HasPrefix(r.URL.Path, s.claudeWorkPath()) {
-			s.claudeWork(w, r)
+	case "Bearer " + ClaudeKey, "Bearer " + ClaudeEnvironmentKey, "Bearer " + ClaudeStandbyKey:
+		environment, path, work := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/environments/"), "/work")
+		if work && s.environmentKey(environment) != "" {
+			s.claudeWork(w, r, environment, path)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+ClaudeKey {

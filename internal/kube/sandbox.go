@@ -35,7 +35,7 @@ func resourcesFor(record task.Record) (computeResources, error) {
 		return computeResources{}, fmt.Errorf("%w: task sandbox identity", task.ErrInvalid)
 	}
 	if spec.TemplateUID == "" || spec.TemplateGeneration < 1 || spec.TemplateSpec == "" {
-		return computeResources{}, fmt.Errorf("%w: sandbox template snapshot is missing; drain old executions before upgrading", task.ErrConflict)
+		return computeResources{}, fmt.Errorf("%w: sandbox template snapshot is missing", task.ErrConflict)
 	}
 	sum := sha256.Sum256([]byte(record.Namespace + "\x00" + record.ID))
 	token := hex.EncodeToString(sum[:20])

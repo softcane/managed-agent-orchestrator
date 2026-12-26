@@ -27,7 +27,7 @@ const (
 	testSessionPath    = "/v1/sessions/" + testSession
 )
 
-const agentJSON = `{"type":"agent","id":"agent_test","version":3,"archived_at":null,"tools":[{"type":"custom","name":"workflow_result","input_schema":{"type":"object","required":["name","kind","content"],"properties":{"name":{"type":"string"},"kind":{"type":"string"},"content":{"type":"string"}}}}]}`
+const agentJSON = `{"type":"agent","id":"agent_test","version":3,"archived_at":null,"tools":[]}`
 const environmentJSON = `{"type":"environment","id":"env_test","archived_at":null,"config":{"type":"self_hosted"}}`
 
 func testClient(t *testing.T, h http.HandlerFunc) *Client {
@@ -62,7 +62,12 @@ func testClient(t *testing.T, h http.HandlerFunc) *Client {
 }
 
 func testBinding() task.Binding {
-	return task.Binding{Provider: "anthropic", Account: "local", AgentID: testAgent, EnvironmentID: testEnv}
+	return task.Binding{Mode: task.SelfHosted, Provider: "anthropic", Account: "local", AgentID: testAgent, EnvironmentID: testEnv}
+}
+
+func (c *Client) bindTestScopes(binding *task.Binding) {
+	binding.RuntimeScope = c.bindingScope(*binding)
+	binding.QueueScope = c.queueScope(binding.EnvironmentID)
 }
 
 func testCreate() task.CreateRequest {
@@ -70,7 +75,7 @@ func testCreate() task.CreateRequest {
 	binding.AgentVersion = 3
 	return task.CreateRequest{
 		TaskID: "task-test", Namespace: "sales-team", Text: "Calculate the increase.",
-		Workflow: task.Workflow{ContractVersion: task.DeadlineContract, OutputKinds: map[string]string{"calculation": "json"}, Binding: binding, Instructions: "Analyze North sales."},
+		Workflow: task.Workflow{OutputKinds: map[string]string{"calculation": "json"}, Binding: binding, Instructions: "Analyze North sales."},
 	}
 }
 
@@ -101,8 +106,7 @@ func TestVerifyPinsVersionAndScopesCredentials(t *testing.T) {
 	binding := testBinding()
 	binding.AgentVersion = 3
 	verified, err := client.Verify(t.Context(), binding)
-	binding.RuntimeScope = client.runtimeScope(testEnv)
-	binding.QueueScope = client.queueScope(testEnv)
+	client.bindTestScopes(&binding)
 	if err != nil || verified != binding {
 		t.Fatalf("binding=%+v error=%v", verified, err)
 	}
@@ -112,12 +116,24 @@ func TestVerifyPinsVersionAndScopesCredentials(t *testing.T) {
 	}
 }
 
+func TestVerifyRequiresExplicitComputeMode(t *testing.T) {
+	t.Parallel()
+	client := testClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("unqualified binding reached the provider")
+	})
+	binding := testBinding()
+	binding.Mode = ""
+	if _, err := client.Verify(t.Context(), binding); !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("missing compute mode error = %v", err)
+	}
+}
+
 func TestVerifyRejectsIncompatibleResources(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, agent, environment string
 	}{
-		{"missing custom tool", strings.Replace(agentJSON, "workflow_result", "wrong_tool", 1), environmentJSON},
+		{"reserved native tool", strings.Replace(agentJSON, "[]", `[{"type":"native","name":"workflow_result"}]`, 1), environmentJSON},
 		{"cloud environment", agentJSON, strings.Replace(environmentJSON, "self_hosted", "cloud", 1)},
 		{"archived agent", strings.Replace(agentJSON, "null", `"2026-11-17T12:23:00Z"`, 1), environmentJSON},
 	} {
@@ -206,7 +222,7 @@ func TestCreateAndRecoverLostResponse(t *testing.T) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	if _, err := client.Create(t.Context(), req); !errors.Is(err, task.ErrUnknown) ||
 		strings.Contains(err.Error(), testAPIKey) || strings.Contains(err.Error(), "sensitive upstream payload") {
 		t.Fatalf("create error=%v", err)
@@ -297,10 +313,10 @@ func TestClaimAcknowledgeObserveAndStop(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	ctx := t.Context()
 	binding := req.Workflow.Binding
-	claim, ok, err := client.Claim(ctx, binding)
+	claim, ok, _, err := client.ObserveClaim(ctx, binding)
 	if err != nil || !ok || claim.ID != testWork || claim.SessionID != testSession || claim.Secret != secret {
 		t.Fatalf("claim could not be verified: found=%v error=%v", ok, err)
 	}
@@ -340,8 +356,8 @@ func TestClaimWithoutPerWorkCredential(t *testing.T) {
 		_, _ = io.WriteString(w, workJSON("starting", "", "", ""))
 	})
 	binding := testBinding()
-	binding.RuntimeScope = client.runtimeScope(testEnv)
-	claim, found, err := client.Claim(t.Context(), binding)
+	client.bindTestScopes(&binding)
+	claim, found, _, err := client.ObserveClaim(t.Context(), binding)
 	if !found || claim != (task.Claim{ID: testWork, SessionID: testSession}) || err != nil {
 		t.Fatalf("unexpected outcome for work without scoped credential: found=%v error=%v", found, err)
 	}
@@ -385,7 +401,7 @@ func TestCloseInterruptsThenConfirmsAbsence(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	if err := client.Close(t.Context(), req, testSession); !errors.Is(err, task.ErrUnavailable) || deletes.Load() != 0 {
 		t.Fatalf("interrupt in flight got %v, deletes=%d", err, deletes.Load())
 	}
@@ -416,7 +432,7 @@ func TestTransportErrorRedactsSecretsWithoutRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := testCreate()
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	_, err = client.Create(t.Context(), req)
 	if !errors.Is(err, task.ErrUnknown) || strings.Contains(err.Error(), testAPIKey) || calls != 1 {
 		t.Fatalf("create calls=%d produced error %v", calls, err)
@@ -461,7 +477,7 @@ func TestPollDoesNotReplayAfterServerReservesWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, found, err := client.Claim(t.Context(), binding)
+	_, found, _, err := client.ObserveClaim(t.Context(), binding)
 	if !errors.Is(err, task.ErrUnknown) || found || polls.Load() != 1 {
 		t.Fatalf("claim found=%v calls=%d error=%v", found, polls.Load(), err)
 	}
@@ -480,7 +496,7 @@ func TestForeignSessionOwnershipConflicts(t *testing.T) {
 		}
 		_, _ = io.WriteString(w, sessionJSON(foreign, testSession, "idle"))
 	})
-	req.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&req.Workflow.Binding)
 	claim := task.Claim{ID: testWork, SessionID: testSession}
 	if _, err := client.Observe(t.Context(), req, testSession, claim); !errors.Is(err, task.ErrUnknown) {
 		t.Fatalf("observe error=%v", err)
@@ -575,8 +591,8 @@ func TestEnvironmentCredentialMapIsScopedAndCopied(t *testing.T) {
 	keys["env_second"] = "changed-key"
 	binding := testBinding()
 	binding.EnvironmentID = "env_second"
-	binding.RuntimeScope = client.runtimeScope(binding.EnvironmentID)
-	_, _, err = client.Claim(t.Context(), binding)
+	client.bindTestScopes(&binding)
+	_, _, _, err = client.ObserveClaim(t.Context(), binding)
 	if err != nil || requests != 1 {
 		t.Fatalf("credential selection made %d calls and returned %v", requests, err)
 	}
@@ -603,7 +619,6 @@ func TestSelfHostedQueueScopeIsSharedAcrossAccountAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := testBinding()
-	binding.Mode = task.SelfHosted
 	first, err := primary.Verify(t.Context(), binding)
 	if err != nil {
 		t.Fatal(err)

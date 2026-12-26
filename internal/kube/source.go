@@ -32,12 +32,11 @@ func resolveSource(spec catalogv1.CatalogSpec, environment bool) (string, error)
 }
 
 // providerID translates catalog enum values to the provider wire identifiers.
-// The old v1alpha1 spellings remain readable while stored catalogs are migrated.
 func providerID(value string) (string, bool) {
 	switch value {
-	case "OpenAI", openAIProvider:
+	case "OpenAI":
 		return openAIProvider, true
-	case "Anthropic", anthropicProvider:
+	case "Anthropic":
 		return anthropicProvider, true
 	default:
 		return "", false

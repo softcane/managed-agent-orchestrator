@@ -14,16 +14,7 @@ func queueHeld(record task.Record) bool {
 	if !record.ClaimAttempted && record.ClaimObservation == nil {
 		return false
 	}
-	if task.ReceivedOwnedClaim(record) {
-		return false
-	}
-	// Old writers did not record poll observations. A successful acknowledgement
-	// of this exact owned claim is retained evidence; cleanup discovery is not.
-	if record.ClaimObservation == nil && record.ClaimAcknowledged && record.SessionID != "" &&
-		record.Claim.ID != "" && record.Claim.SessionID == record.SessionID {
-		return false
-	}
-	return true
+	return !task.ReceivedOwnedClaim(record)
 }
 
 // preservesClaimEvidence retains original responses. Only a new definitive
@@ -32,12 +23,11 @@ func preservesClaimEvidence(previous, next task.Record) bool {
 	if previous.ClaimAcknowledged && !next.ClaimAcknowledged {
 		return false
 	}
-	if !previous.ClaimAcknowledged && next.ClaimAcknowledged && !task.ReceivedOwnedClaim(previous) &&
-		(previous.SessionID == "" || previous.Claim.ID == "" || previous.Claim.SessionID != previous.SessionID || previous.Claim.Secret == "") {
+	if !previous.ClaimAcknowledged && next.ClaimAcknowledged &&
+		(previous.Claim.Secret == "" || !hasOriginalClaimSecretEvidence(previous)) {
 		return false
 	}
 	if len(next.ClaimPollHistory) < len(previous.ClaimPollHistory) ||
-		!task.UsesTaskDeadline(next.Workflow.ContractVersion) && len(next.ClaimPollHistory) > task.MaxClaimPollHistory ||
 		!slices.Equal(previous.ClaimPollHistory, next.ClaimPollHistory[:len(previous.ClaimPollHistory)]) {
 		return false
 	}
@@ -175,7 +165,7 @@ func preservesCreateFailure(previous, next task.Record) bool {
 	return next.State == task.Creating && next.Reason == "session_create_unconfirmed"
 }
 
-// Recovery history is authority, not a replaceable observation. Older writers
+// Recovery history is authority, not a replaceable observation. Updates
 // must not erase the restart budget or undo a confirmed interrupted-tool reply.
 func preservesPodRecovery(previous, next task.Record) bool {
 	if len(next.PodRestarts) < len(previous.PodRestarts) ||

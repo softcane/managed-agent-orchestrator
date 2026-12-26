@@ -708,7 +708,7 @@ components:
           type: string
         storage_id:
           type: string
-          description: Verified PVC UID. Omitted for ephemeral or historical receipts.
+          description: Verified PVC UID. Omitted for ephemeral storage.
         created_at:
           type: string
           format: date-time
@@ -745,13 +745,10 @@ components:
           type: boolean
         cleanup_requested:
           type: boolean
-        contract_version:
-          type: string
         deadline:
           type: string
           format: date-time
-          description: The immutable task deadline for the single-timeout contract. Historical tasks omit
-            this top-level field.
+          description: The immutable deadline set when the task was accepted.
         id:
           type: string
         namespace:

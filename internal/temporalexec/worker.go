@@ -11,8 +11,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// Options pins workflow workers to a deployment version. Keep old workers alive
-// for outstanding runs; a new BuildID does not silently adopt old histories.
+// Options pins workflow and activity workers to the same build.
 type Options struct {
 	TaskQueue     string
 	ActivityQueue string
@@ -71,7 +70,7 @@ func (w *Workers) onFatalError(error) {
 }
 
 // EnsureCurrentDeployment bootstraps a previously unrouted deployment using its
-// server conflict token. It never promotes over an existing or ramping version.
+// server conflict token. Startup requires a single matching build across both queues.
 func EnsureCurrentDeployment(ctx context.Context, c client.Client, opts Options) error {
 	if c == nil || opts.Deployment == "" || opts.BuildID == "" {
 		return task.ErrInvalid
@@ -81,6 +80,10 @@ func EnsureCurrentDeployment(ctx context.Context, c client.Client, opts Options)
 	handle := c.WorkerDeploymentClient().GetHandle(opts.Deployment)
 	for {
 		description, err := handle.Describe(ctx, client.WorkerDeploymentDescribeOptions{})
+		routing := description.Info.RoutingConfig
+		if err == nil && !singleBuildRouting(routing, opts.BuildID) {
+			return task.ErrConflict
+		}
 		if err == nil && opts.TaskQueue != "" && opts.ActivityQueue != "" {
 			version, describeErr := handle.DescribeVersion(ctx, client.WorkerDeploymentDescribeVersionOptions{BuildID: opts.BuildID})
 			if describeErr != nil || !deploymentQueuesRegistered(version.Info, opts) {
@@ -88,11 +91,10 @@ func EnsureCurrentDeployment(ctx context.Context, c client.Client, opts Options)
 			}
 		}
 		if err == nil {
-			routing := description.Info.RoutingConfig
 			if routing.CurrentVersion != nil {
 				return nil
 			}
-			if routing.RampingVersion != nil || !routing.CurrentVersionChangedTime.IsZero() {
+			if !routing.CurrentVersionChangedTime.IsZero() {
 				return task.ErrConflict
 			}
 			if len(description.ConflictToken) == 0 {
@@ -109,6 +111,14 @@ func EnsureCurrentDeployment(ctx context.Context, c client.Client, opts Options)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+}
+
+func singleBuildRouting(routing client.WorkerDeploymentRoutingConfig, buildID string) bool {
+	// A nonzero percentage with no target routes traffic to unversioned workers.
+	if routing.RampingVersion != nil || routing.RampingVersionPercentage != 0 {
+		return false
+	}
+	return routing.CurrentVersion == nil || routing.CurrentVersion.BuildID == buildID
 }
 
 // Both queues must belong to this version before routing work to it. Otherwise

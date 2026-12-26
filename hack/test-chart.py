@@ -25,29 +25,30 @@ def documents(raw):
 
 class ChartContract(unittest.TestCase):
     def values(self):
-        return {'activeBuild': 'v1', 'workers': {'v1': {'image': 'worker:v1'}}}
+        return {'worker': {'build': 'v1', 'image': 'worker:v1'}}
 
-    def test_builds_have_distinct_deployments_and_shared_retained_storage(self):
-        values = self.values()
-        values['workers']['v2'] = {'image': 'worker:v2'}
-        result = render(values, upgrade=True)
+    def test_single_build_serves_http_and_uses_retained_storage(self):
+        result = render(self.values())
         self.assertEqual(result.returncode, 0, result.stderr)
         docs = documents(result.stdout)
-        deployments = [d for d in docs if d['kind'] == 'Deployment']
-        self.assertEqual({d['metadata']['name'] for d in deployments}, {'mao-v1', 'mao-v2'})
-        for d in deployments:
-            spec = d['spec']['template']['spec']
-            self.assertTrue(spec['securityContext']['runAsNonRoot'])
-            self.assertEqual(spec['serviceAccountName'], 'managed-agent-orchestrator')
-            c = spec['containers'][0]
-            self.assertIn('--temporal-build=$(MAO_BUILD)', c['args'])
-            self.assertIn('--namespace=$(MAO_NAMESPACE)', c['args'])
-            self.assertEqual(c['readinessProbe']['httpGet']['path'], '/readyz')
-            self.assertEqual(next(v for v in spec['volumes'] if v['name'] == 'data')
-                             ['persistentVolumeClaim']['claimName'], 'mao-data')
+        deployment, = [d for d in docs if d['kind'] == 'Deployment']
+        self.assertEqual(deployment['metadata']['name'], 'mao-v1')
+        self.assertEqual(deployment['spec']['replicas'], 1)
+        pod = deployment['spec']['template']
+        spec = pod['spec']
+        self.assertTrue(spec['securityContext']['runAsNonRoot'])
+        self.assertEqual(spec['serviceAccountName'], 'managed-agent-orchestrator')
+        c = spec['containers'][0]
+        self.assertEqual(c['image'], 'worker:v1')
+        self.assertIn('--temporal-build=$(MAO_BUILD)', c['args'])
+        self.assertIn('--namespace=$(MAO_NAMESPACE)', c['args'])
+        self.assertEqual(c['readinessProbe']['httpGet']['path'], '/readyz')
+        self.assertEqual(next(v for v in spec['volumes'] if v['name'] == 'data')
+                         ['persistentVolumeClaim']['claimName'], 'mao-data')
         service = next(d for d in docs if d['kind'] == 'Service')
         self.assertEqual(service['spec']['type'], 'ClusterIP')
         self.assertEqual(service['spec']['selector']['orchestration.softcane.io/build'], 'v1')
+        self.assertEqual(service['spec']['selector'], pod['metadata']['labels'])
         pvc = next(d for d in docs if d['kind'] == 'PersistentVolumeClaim')
         self.assertEqual(pvc['metadata']['annotations']['helm.sh/resource-policy'], 'keep')
         role = next(d for d in docs if d['kind'] == 'Role')
@@ -55,10 +56,10 @@ class ChartContract(unittest.TestCase):
         self.assertEqual(role['rules'], expected['rules'], 'Chart RBAC drifted from runtime permissions')
         self.assertFalse(any(d['kind'] in {'Secret', 'CustomResourceDefinition'} for d in docs))
 
-    def test_fresh_install_cannot_race_multiple_worker_builds(self):
-        values = self.values()
-        values['workers']['v2'] = {'image': 'worker:v2'}
-        self.assertNotEqual(render(values).returncode, 0)
+    def test_upgrade_requires_fresh_installation(self):
+        result = render(self.values(), upgrade=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires a fresh installation', result.stderr)
 
     def test_existing_storage_is_referenced_without_creating_a_claim(self):
         values = self.values()
@@ -72,12 +73,12 @@ class ChartContract(unittest.TestCase):
                               if v['name'] == 'data')['persistentVolumeClaim']['claimName'], 'existing-data')
 
     def test_invalid_identity_and_reserved_overrides_are_rejected(self):
-        cases = [{}, {'activeBuild': 'missing', 'workers': {'v1': {'image': 'worker:v1'}}}]
-        for override in [{'replicas': 0}, {'extraEnv': [{'name': 'MAO_BUILD', 'value': 'other'}]},
+        cases = [{}, {'worker': {'image': 'worker:v1'}}]
+        for override in [{'build': 'INVALID'}, {'replicas': 0}, {'extraEnv': [{'name': 'MAO_BUILD', 'value': 'other'}]},
                          {'extraVolumes': [{'name': 'data', 'emptyDir': {}}]},
                          {'sidecars': [{'name': 'orchestrator', 'image': 'other:v1'}]}]:
             values = self.values()
-            values['workers']['v1'].update(override)
+            values['worker'].update(override)
             cases.append(values)
         for values in cases:
             with self.subTest(values=values):

@@ -54,11 +54,11 @@ func (c *Client) ListCalls(ctx context.Context, req task.CreateRequest, sessionI
 // SubmitReply returns one durable application tool result to the owned session.
 func (c *Client) SubmitReply(ctx context.Context, req task.CreateRequest, sessionID string, reply task.ToolReply) error {
 	if err := validateToolReply(reply); err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	calls, err := c.ListCalls(ctx, req, sessionID)
 	if err != nil {
-		return task.ReplyNotDispatched(err)
+		return task.MutationNotDispatched(err)
 	}
 	for _, call := range calls {
 		if call == reply.Call {
@@ -68,7 +68,7 @@ func (c *Client) SubmitReply(ctx context.Context, req task.CreateRequest, sessio
 			break
 		}
 	}
-	return task.ReplyNotDispatched(fmt.Errorf("%w: anthropic root session tool call could not be verified", task.ErrUnknown))
+	return task.MutationNotDispatched(fmt.Errorf("%w: anthropic root session tool call could not be verified", task.ErrUnknown))
 }
 
 // HasReply checks the exact tool identity, reply payload, and error flag in history.
@@ -123,7 +123,7 @@ func validateMessage(message task.Message) error {
 func (c *Client) sendTextEvent(ctx context.Context, req task.CreateRequest, sessionID, kind, toolID, text string, isError bool) error {
 	if _, err := c.getSession(ctx, req, sessionID); err != nil {
 		if toolID != "" {
-			return task.ReplyNotDispatched(err)
+			return task.MutationNotDispatched(err)
 		}
 		return err
 	}

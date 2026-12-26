@@ -6,17 +6,19 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
+	"github.com/softcane/managed-agent-orchestrator/test/formal"
 )
 
-func (j *journey) verifyRepositoryReview() {
+func (j *journey) verifyRepositoryReview(plans formal.Schedules, index int) {
 	j.t.Helper()
-	id, receipt := j.submitWorkflow("direct-git-review", "operational-reviewed")
+	id, receipt := j.submitWorkflow(fmt.Sprintf("direct-git-review-%d", index), "operational-reviewed")
 	author := j.running(id, 1)
 	j.verifySandbox(author)
 	j.plan(author)
@@ -70,27 +72,63 @@ func (j *journey) verifyRepositoryReview() {
 		j.t.Fatal("formatter Git server did not deny a push with the read-only credential")
 	}
 
-	j.inject(reviewer, "review-commit", "workflow_review", reviewArgs)
-	review := decode[durable.Review](j.t, []byte(j.reply(reviewer, "review-commit").Content))
-	if !review.Approved || review.ResultID != candidate {
-		j.t.Fatal("review does not approve the accepted author result")
-	}
-	j.inject(reviewer, "review-result", "workflow_result", resultArgs("review", "The arithmetic test passed independently.", false, task.RepositoryCommit{}, candidate))
-	reviewerResult := j.resultID(reviewer, "review-result")
-	j.waitCleanup(reviewer)
-	// The admitted baseline remains reachable, but approval covered only the repair.
-	wrongFinal := task.RepositoryCommit{Ref: commit.Ref, Commit: baseline}
-	j.inject(author, "unreviewed-final", "workflow_result", resultArgs("answer", "Deliver the baseline instead.", true, wrongFinal, candidate, reviewerResult))
-	j.checkReply(author, "unreviewed-final", true)
-	result := j.finish(id, author, commit, candidate, reviewerResult)
-	j.waitCleanup(author)
+	var review durable.Review
+	var result []byte
+	var newer task.RepositoryCommit
+	var reviewerResult string
+	before := j.stats()
+	plans.Run(j.t, j.evidence, "review", index, func(action string) formal.Observation {
+		outcome := ""
+		switch action {
+		case "advance":
+			// Move the real remote while the reviewer is pinned to the original SHA.
+			j.git(author, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "unreviewed follow-up")
+			j.git(author, "push", "origin", "HEAD:"+commit.Ref)
+			newer = task.RepositoryCommit{Ref: commit.Ref, Commit: j.gitHead(author)}
+			if newer.Commit != commit.Commit && j.git(author, "ls-remote", "--refs", "origin", commit.Ref) == newer.Commit+"\t"+commit.Ref {
+				outcome = "new-head"
+			}
+		case "approve":
+			j.inject(reviewer, "review-commit", "workflow_review", reviewArgs)
+			review = decode[durable.Review](j.t, []byte(j.reply(reviewer, "review-commit").Content))
+			if review.Approved && review.ResultID == candidate && j.gitHead(reviewer) == commit.Commit {
+				outcome = "original-approved"
+			}
+		case "submit-new":
+			j.inject(reviewer, "review-result", "workflow_result", resultArgs("review", "The arithmetic test passed independently.", false, task.RepositoryCommit{}, candidate))
+			reviewerResult = j.resultID(reviewer, "review-result")
+			j.waitCleanup(reviewer)
+			wrongFinal := task.RepositoryCommit{Ref: commit.Ref, Commit: baseline}
+			j.inject(author, "unreviewed-final", "workflow_result", resultArgs("answer", "Deliver the baseline instead.", true, wrongFinal, candidate, reviewerResult))
+			j.checkReply(author, "unreviewed-final", true)
+			j.inject(author, "new-head-final", "workflow_result", resultArgs("answer", "Deliver the newer commit.", true, newer, candidate, reviewerResult))
+			if j.checkReply(author, "new-head-final", true).IsError && j.task(id).State != "completed" {
+				outcome = "rejected"
+			}
+		case "submit-original":
+			result = j.finish(id, author, commit, candidate, reviewerResult)
+			j.waitCleanup(author)
+			if decode[workflow.Result](j.t, result).Repositories["calculator"] == commit {
+				outcome = "original-delivered"
+			}
+		default:
+			j.t.Fatalf("unsupported review step %q", action)
+		}
+		now := j.stats()
+		return formal.Observation{Result: outcome, Creates: now.Creates - before.Creates, Deletes: now.Deletes - before.Deletes}
+	})
 
-	j.checkGitSecretRedaction(receipt, result, []byte(authorPod), []byte(j.kube("logs", "deployment/mao-v2", "-c", "orchestrator")))
+	j.checkGitSecretRedaction(receipt, result, []byte(authorPod), []byte(j.kube("logs", "deployment/mao-v1", "-c", "orchestrator")))
 	for _, suffix := range []string{"", "/audit", "/results", "/commands"} {
 		j.checkGitSecretRedaction(j.request(j.api, http.MethodGet, j.path("/"+id+suffix), "", nil, http.StatusOK))
 	}
-	j.save("direct-git-review.json", map[string]any{
-		"commit": commit, "review": review, "result": json.RawMessage(result),
+	filename := "direct-git-review.json"
+	if index > 0 {
+		filename = fmt.Sprintf("direct-git-review-%d.json", index)
+	}
+	j.save(filename, map[string]any{
+		"unreviewed_new_head": newer,
+		"commit":              commit, "review": review, "result": json.RawMessage(result),
 		"lost_push_reply_resolved_by_git_ls_remote": true, "read_only_push_denied": true,
 		"unselected_checkout_and_credential_absent": true, "wrong_review_head_rejected": true,
 		"unreachable_result_rejected": true, "unreviewed_reachable_commit_rejected": true,

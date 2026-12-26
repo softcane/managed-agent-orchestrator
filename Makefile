@@ -5,7 +5,7 @@ CONTROLLER_GEN_VERSION := v0.22.0
 TOOLS_DIR := $(CURDIR)/bin
 CONTROLLER_GEN := $(TOOLS_DIR)/controller-gen-$(CONTROLLER_GEN_VERSION)
 
-.PHONY: build fmt vet test test-chart test-chart-install lint test-integration test-api test-e2e test-operational worker-images test-images image generate install-lint build-chart-package
+.PHONY: build fmt vet test test-chart test-chart-install lint test-integration test-api test-e2e test-operational worker-images test-images image generate install-lint
 
 build:
 	$(GO) build -trimpath -o bin/orchestrator ./cmd/orchestrator
@@ -25,24 +25,20 @@ test-chart:
 	helm lint charts/managed-agent-orchestrator -f test/chartjourney/values.yaml
 	python3 -B hack/test-chart.py
 
-build-chart-package:
-	@test -n "$(VERSION)" || { echo "Set VERSION" >&2; exit 1; }
-	hack/package-release.sh "$(VERSION)" dist/release
-
 test-chart-install:
 	bash hack/test-chart-install.sh
 
 lint:
 	$(GOLANGCI_LINT) run ./...
 
-test-integration:
-	./hack/test-integration.sh
+test-integration: check-tlc
+	TLA_JAR="$(abspath $(TLA_JAR))" ./hack/test-integration.sh
 
 test-e2e:
 	./hack/test-operational.sh --workspace-only
 
-test-operational:
-	./hack/test-operational.sh
+test-operational: check-tlc
+	TLA_JAR="$(abspath $(TLA_JAR))" ./hack/test-operational.sh
 
 worker-images:
 	./hack/build-images.sh
@@ -71,3 +67,30 @@ generate: $(CONTROLLER_GEN)
 install-lint:
 	mkdir -p "$(TOOLS_DIR)"
 	GOBIN="$(TOOLS_DIR)" $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+.PHONY: test-formal
+TLA_JAR ?= $(TOOLS_DIR)/tla2tools-1.8.0.jar
+TLA_SHA256 := b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+
+$(TLA_JAR):
+	@mkdir -p "$(@D)"
+	@set -e; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	curl -fsSL --retry 3 https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar -o "$$tmp"; \
+	printf '%s  %s\n' "$(TLA_SHA256)" "$$tmp" | shasum -a 256 -c - >&2; mv "$$tmp" "$@"
+
+.PHONY: check-tlc tlc-path
+check-tlc: $(TLA_JAR)
+	@java -version >/dev/null 2>&1 || { echo "Java is required for TLC" >&2; exit 1; }
+	@printf '%s  %s\n' "$(TLA_SHA256)" "$(TLA_JAR)" | shasum -a 256 -c - >&2
+
+tlc-path: check-tlc
+	@printf '%s\n' "$(abspath $(TLA_JAR))"
+
+test-formal: check-tlc
+	TLA_JAR="$(abspath $(TLA_JAR))" $(GO) test -tags=formal -race -count=1 -vet=all -v -run '^TestFormal' ./internal/temporalstate ./internal/task ./internal/coordination ./test/formal
+
+.PHONY: replay-traces
+replay-traces: check-tlc
+	@test -n "$(TEMPORAL_EVIDENCE_DIR)" && test -n "$(MAO_OPERATIONAL_EVIDENCE)" || { echo "Set TEMPORAL_EVIDENCE_DIR and MAO_OPERATIONAL_EVIDENCE"; exit 1; }
+	TEMPORAL_EVIDENCE_DIR="$(abspath $(TEMPORAL_EVIDENCE_DIR))" MAO_OPERATIONAL_EVIDENCE="$(abspath $(MAO_OPERATIONAL_EVIDENCE))" \
+	TLA_JAR="$(abspath $(TLA_JAR))" $(GO) test -tags=formal -count=1 -v -run '^TestReplayRecovery$$' ./test/formal

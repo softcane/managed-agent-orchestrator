@@ -132,7 +132,7 @@ func (g *graphFixture) Answer(context.Context, string, string, string, string, s
 
 func newActivitiesFixture(t *testing.T) (*Activities, *commandMemory, *graphFixture) {
 	t.Helper()
-	s := &commandMemory{record: durable.Task{ID: "task", Namespace: "ns", DesiredState: durable.Running, State: durable.Running, ContractVersion: task.DeadlineContract, Deadline: time.Now().Add(time.Hour)}}
+	s := &commandMemory{record: durable.Task{ID: "task", Namespace: "ns", DesiredState: durable.Running, State: durable.Running, Deadline: time.Now().Add(time.Hour)}}
 	d, err := durable.NewService(s)
 	if err != nil {
 		t.Fatal(err)
@@ -667,17 +667,15 @@ func TestActivitiesRecoveryCapacityDoesNotBlockIndependentWorkOrDeadline(t *test
 	}
 }
 
-func TestDeadlineContractDeadlineStopsPausedHumanWaitAndKeepsCleanupSeparate(t *testing.T) {
+func TestDeadlineStopsPausedHumanWaitAndKeepsCleanupSeparate(t *testing.T) {
 	a, store, g := newActivitiesFixture(t)
 	deadline := time.Now().Add(-time.Second).UTC()
-	store.record.ContractVersion = task.DeadlineContract
 	store.record.Deadline = deadline
 	store.record.DesiredState, store.record.State = durable.Paused, durable.Paused
 	store.record.Questions = []durable.Question{{ID: "question", MemberID: "member", WorkItemIDs: []string{"member"}}}
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Deadline = deadline
 	g.record.Members[0].Materialized = true
-	input := TaskInput{ContractVersion: task.DeadlineContract, Namespace: "ns", TaskID: "task", Episode: 100}
+	input := TaskInput{Namespace: "ns", TaskID: "task", Episode: 100}
 	member := MemberInput{Task: input, MemberID: "member", ExecutionID: "attempt", Cleanup: true}
 
 	control, err := a.Control(t.Context(), input)
@@ -704,15 +702,14 @@ func TestDeadlineContractDeadlineStopsPausedHumanWaitAndKeepsCleanupSeparate(t *
 	}
 }
 
-func TestDeadlineContractSnapshotPagesPastLegacyConcurrencyLimit(t *testing.T) {
+func TestSnapshotPagesAcrossLargeTeams(t *testing.T) {
 	a, _, g := newActivitiesFixture(t)
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Members = nil
 	for i := range 300 {
 		id := strconv.Itoa(i)
 		g.record.Members = append(g.record.Members, graph.Member{ID: id, ExecutionID: id, State: task.Running, Materialized: i%2 == 0})
 	}
-	in := TaskInput{ContractVersion: task.DeadlineContract, Namespace: "ns", TaskID: "task"}
+	in := TaskInput{Namespace: "ns", TaskID: "task"}
 	seen := 0
 	for {
 		snapshot, err := a.Snapshot(t.Context(), in)
@@ -739,19 +736,17 @@ func TestDeadlineContractSnapshotPagesPastLegacyConcurrencyLimit(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractCleanupCanFinishAfterDeadlineForAnEarlierResult(t *testing.T) {
+func TestCleanupCanFinishAfterDeadlineForAnEarlierResult(t *testing.T) {
 	a, store, g := newActivitiesFixture(t)
-	store.record.ContractVersion = task.DeadlineContract
 	store.record.Deadline = time.Now().Add(-time.Second).UTC()
 	store.record.Commands = []durable.Command{
 		{Sequence: 1, State: durable.Saved, Receipt: durable.Receipt{ID: "resume-command"}, Input: durable.CommandInput{Kind: "resume"}},
 	}
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Deadline = store.record.Deadline
 	g.record.WorkRevision, g.record.CompletedRevision = 1, 1
 	g.record.LatestResultID = "final-result"
 	g.record.Results = []graph.ResultRef{{ID: "final-result", Outcome: "success"}}
-	input := TaskInput{ContractVersion: task.DeadlineContract, Namespace: "ns", TaskID: "task"}
+	input := TaskInput{Namespace: "ns", TaskID: "task"}
 
 	if _, err := a.Control(t.Context(), input); err != nil || g.record.StopRequested {
 		t.Fatalf("settled completion rejected or expired: stopping=%v, error=%v", g.record.StopRequested, err)
@@ -769,12 +764,10 @@ func TestDeadlineContractCleanupCanFinishAfterDeadlineForAnEarlierResult(t *test
 func TestInspectionCleanupPurgesCurrentAndPriorAndKeepsExpiredOutcome(t *testing.T) {
 	a, state, g := newActivitiesFixture(t)
 	deadline := time.Now().Add(-time.Hour)
-	state.record.ContractVersion = task.DeadlineContract
 	state.record.InspectionRetention = true
 	state.record.Deadline = deadline
 	state.record.State = durable.Expired
 	state.record.DesiredState = durable.Expired
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Workflow.InspectionRetention = true
 	g.record.Deadline = deadline
 	g.record.Members[0].State = task.Closed
@@ -782,7 +775,7 @@ func TestInspectionCleanupPurgesCurrentAndPriorAndKeepsExpiredOutcome(t *testing
 	g.record.Members[0].PriorExecutions = []graph.ExecutionRef{
 		{ID: "prior-attempt", ResourcesRetained: true},
 	}
-	input := TaskInput{InspectionRetention: true, ContractVersion: task.DeadlineContract, Namespace: "ns", TaskID: "task"}
+	input := TaskInput{InspectionRetention: true, Namespace: "ns", TaskID: "task"}
 	snapshot, err := a.Snapshot(t.Context(), input)
 	if err != nil || !snapshot.KeepOpen || !snapshot.Closed || !snapshot.LogicalTerminal || len(snapshot.Members) != 0 {
 		t.Fatalf("expired retention snapshot = %+v, %v", snapshot, err)
@@ -828,11 +821,9 @@ func TestInspectionCleanupCancelsPendingHumanTask(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, state, g := newActivitiesFixture(t)
 			deadline := time.Now().Add(time.Hour)
-			state.record.ContractVersion = task.DeadlineContract
 			state.record.InspectionRetention = true
 			state.record.Deadline = deadline
 			state.record.Questions = []durable.Question{{ID: "pending-question", MemberID: "member"}}
-			g.record.Workflow.ContractVersion = task.DeadlineContract
 			g.record.Workflow.InspectionRetention = true
 			g.record.Deadline = deadline
 			g.record.Members[0].State = task.Accepted
@@ -848,7 +839,7 @@ func TestInspectionCleanupCancelsPendingHumanTask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := TaskInput{Namespace: "ns", TaskID: "task", InspectionRetention: true, ContractVersion: task.DeadlineContract}
+			input := TaskInput{Namespace: "ns", TaskID: "task", InspectionRetention: true}
 			for range purgeCount {
 				if _, err := a.Control(t.Context(), input); err != nil {
 					t.Fatal(err)
@@ -880,15 +871,13 @@ func TestInspectionCleanupCancelsPendingHumanTask(t *testing.T) {
 
 func TestInspectionTerminalWithoutResourcesAwaitsCleanupReceipt(t *testing.T) {
 	a, state, g := newActivitiesFixture(t)
-	state.record.ContractVersion = task.DeadlineContract
 	state.record.InspectionRetention = true
 	state.record.Deadline = time.Now().Add(time.Hour)
 	state.record.State, state.record.DesiredState = durable.Cancelled, durable.Cancelled
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Workflow.InspectionRetention = true
 	g.record.State = "closed"
 	g.record.Members[0].State = task.Closed
-	input := TaskInput{Namespace: "ns", TaskID: "task", InspectionRetention: true, ContractVersion: task.DeadlineContract}
+	input := TaskInput{Namespace: "ns", TaskID: "task", InspectionRetention: true}
 	view, err := a.Snapshot(t.Context(), input)
 	if err != nil || !view.KeepOpen || !view.LogicalTerminal || len(view.Members) != 0 {
 		t.Fatalf("terminal task with no resources lost its inspection supervisor: %+v %v", view, err)
@@ -918,10 +907,8 @@ func TestInspectionTerminalWithoutResourcesAwaitsCleanupReceipt(t *testing.T) {
 func TestQuiescenceChecksWholeGraph(t *testing.T) {
 	a, state, g := newActivitiesFixture(t)
 	deadline := time.Now().Add(time.Hour)
-	state.record.ContractVersion = task.DeadlineContract
 	state.record.Deadline = deadline
 	state.record.Questions = []durable.Question{{ID: "question", WorkItemIDs: []string{"member", "parked"}}}
-	g.record.Workflow.ContractVersion = task.DeadlineContract
 	g.record.Deadline = deadline
 	g.record.Members[0].State = task.Closed
 	g.record.Members[0].StopRequested = true

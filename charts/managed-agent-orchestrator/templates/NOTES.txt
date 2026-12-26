@@ -6,10 +6,8 @@ Orchestrator workers installed in {{ .Release.Namespace }}.
    kubectl --context YOUR_CONTEXT -n {{ .Release.Namespace }} port-forward svc/mao-http 8080:8080
    curl --fail http://127.0.0.1:8080/readyz
 
-New builds do not promote themselves. Use hack/worker-rollout.sh promote, then
-set activeBuild to the confirmed build. Keep old workers until Temporal reports
-them drained. Never use helm rollback to change Temporal routing.
-
-Uninstall only after all tasks and required histories are drained. The mao-data
-PVC is retained; external Secrets, ConfigMap, controllers and CRDs are not owned
-by this chart. See docs/helm-installation.md for upgrade and cleanup procedures.
+This alpha requires a fresh installation for each release. Stop admissions,
+finish task and provider cleanup, and save required results before uninstalling.
+Helm retains the chart-created mao-data PVC. Use a fresh Kubernetes namespace,
+empty Temporal namespace, empty storage and a new key for the next install.
+See docs/helm-installation.md for cleanup procedures.

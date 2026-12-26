@@ -138,6 +138,7 @@ func TestClaimSecretRequiresOriginalProvenanceAndCannotChange(t *testing.T) {
 		name   string
 		change func(*task.Record)
 	}{
+		{name: "missing secret for accepted claim", change: func(r *task.Record) { r.Claim.Secret = "" }},
 		{name: "wrong work", change: func(r *task.Record) { r.Claim.ID = "other_work" }},
 		{name: "wrong session", change: func(r *task.Record) { r.Claim.SessionID = "other_session" }},
 		{name: "wrong environment", change: func(r *task.Record) { r.ClaimObservation.EnvironmentID = "other_env" }},
@@ -187,13 +188,7 @@ func TestClientDoesNotDispatchMissingWorkSecret(t *testing.T) {
 	now := time.Now()
 	state, r := executionClaimFixture(now)
 	r.Claim.Secret = ""
-	// Historical wire updates lacked the sidecar. They must still replay so
-	// the recorded native work can be cleaned up without another claim.
-	replayed, err := state.apply(claimUpdate(r), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r = replayed.privateExecution()
+	state.Executions[r.ID] = r
 	stub := &archiveQueryClient{state: state}
 	store := NewClient(stub, Config{Namespace: r.Namespace, DataConverter: dc})
 	ctx := WithTask(t.Context(), r.Namespace, r.ParentID)

@@ -106,12 +106,22 @@ spec:
   source: {id: fixture_self_hosted}
 ---
 apiVersion: orchestration.softcane.io/v1alpha1
+kind: Environment
+metadata: {name: operational-standby}
+spec:
+  provider: Anthropic
+  source: {id: fixture_self_hosted_standby}
+---
+apiVersion: orchestration.softcane.io/v1alpha1
 kind: Profile
 metadata:
   name: operational-claude
 spec:
   agentRef: {name: operational-claude}
   environmentRef: {name: operational-claude}
+  environmentPool:
+    - environmentRef: {name: operational-standby}
+      credentialRef: {name: fixture-claude-standby, key: key}
   account: fixture
   mode: SelfHosted
   sandbox:

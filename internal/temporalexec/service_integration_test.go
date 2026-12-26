@@ -21,6 +21,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
+const serviceBuild = "simulator"
+
 // TestTemporalService kills the actual worker process after a completed episode,
 // restarts it, follows Continue-As-New, and replays every recorded server history.
 // Provider operations are simulators; Temporal is a real disposable service.
@@ -41,15 +43,15 @@ func TestTemporalService(t *testing.T) {
 	}
 	defer c.Close()
 	queue := fmt.Sprintf("mao-test-%d", time.Now().UnixNano())
-	start := func(build string) *exec.Cmd {
+	start := func() *exec.Cmd {
 		command := exec.Command(os.Args[0], "-test.run=^TestTemporalService$", "-test.timeout=80s")
-		command.Env = append(os.Environ(), "MAO_TEMPORAL_TEST_HELPER=1", "MAO_TEMPORAL_TEST_QUEUE="+queue, "MAO_TEMPORAL_TEST_BUILD="+build)
+		command.Env = append(os.Environ(), "MAO_TEMPORAL_TEST_HELPER=1", "MAO_TEMPORAL_TEST_QUEUE="+queue)
 		if err := command.Start(); err != nil {
 			t.Fatal(err)
 		}
 		return command
 	}
-	first := start("v1")
+	first := start()
 	firstAlive := true
 	t.Cleanup(func() {
 		if firstAlive {
@@ -57,7 +59,7 @@ func TestTemporalService(t *testing.T) {
 			_ = first.Wait()
 		}
 	})
-	if err := EnsureCurrentDeployment(ctx, c, Options{Deployment: queue, BuildID: "v1"}); err != nil {
+	if err := EnsureCurrentDeployment(ctx, c, Options{Deployment: queue, BuildID: serviceBuild}); err != nil {
 		t.Fatal("initial pinned deployment:", err)
 	}
 	run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: queue, TaskQueue: queue}, TaskWorkflowName, TaskInput{Namespace: "simulator", TaskID: queue, PollInterval: time.Second, RolloverAfter: 2})
@@ -83,26 +85,7 @@ func TestTemporalService(t *testing.T) {
 	}
 	_ = first.Wait()
 	firstAlive = false
-	upgraded := start("v2")
-	t.Cleanup(func() { _ = upgraded.Process.Kill(); _ = upgraded.Wait() })
-	handle := c.WorkerDeploymentClient().GetHandle(queue)
-	for {
-		description, err := handle.Describe(ctx, client.WorkerDeploymentDescribeOptions{})
-		if err == nil {
-			_, err = handle.SetCurrentVersion(ctx, client.WorkerDeploymentSetCurrentVersionOptions{BuildID: "v2", ConflictToken: description.ConflictToken, Identity: "upgrade-test"})
-			if err == nil {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("upgrade version never registered")
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	// Current version changes affect new work; outstanding pinned executions
-	// must continue through their original version, including Continue-As-New.
-	second := start("v1")
+	second := start()
 	t.Cleanup(func() { _ = second.Process.Kill(); _ = second.Wait() })
 	if err := run.Get(ctx, nil); err != nil {
 		t.Fatal("restart/rollover completion:", err)
@@ -132,8 +115,8 @@ func TestTemporalService(t *testing.T) {
 			history.Events = append(history.Events, event)
 			if completed := event.GetWorkflowTaskCompletedEventAttributes(); completed != nil {
 				version := completed.GetDeploymentVersion()
-				if version == nil || version.GetBuildId() != "v1" {
-					t.Fatalf("outstanding execution escaped pinned v1: %v", version)
+				if version == nil || version.GetBuildId() != serviceBuild {
+					t.Fatalf("execution lost its pinned build: %v", version)
 				}
 			}
 			if continued := event.GetWorkflowExecutionContinuedAsNewEventAttributes(); continued != nil {
@@ -159,7 +142,7 @@ func TestTemporalService(t *testing.T) {
 	if count < 2 {
 		t.Fatalf("rollover not observed: %d runs", count)
 	}
-	report, _ := json.MarshalIndent(map[string]any{"scope": "real Temporal, simulated operations", "worker_process_killed": true, "replacement_completed": true, "replayed_runs": count, "current_version": "v2", "outstanding_runs_pinned_to": "v1"}, "", "  ")
+	report, _ := json.MarshalIndent(map[string]any{"scope": "real Temporal, simulated operations", "worker_process_killed": true, "replacement_completed": true, "replayed_runs": count, "build_id": serviceBuild}, "", "  ")
 	if err := os.WriteFile(filepath.Join(evidenceDir, "temporal-recovery.json"), report, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +156,7 @@ func runServiceHelper(t *testing.T, endpoint string) {
 	}
 	defer c.Close()
 	queue := os.Getenv("MAO_TEMPORAL_TEST_QUEUE")
-	w := worker.New(c, queue, worker.Options{DeploymentOptions: worker.DeploymentOptions{UseVersioning: true, Version: worker.WorkerDeploymentVersion{DeploymentName: queue, BuildID: os.Getenv("MAO_TEMPORAL_TEST_BUILD")}, DefaultVersioningBehavior: workflow.VersioningBehaviorPinned}})
+	w := worker.New(c, queue, worker.Options{DeploymentOptions: worker.DeploymentOptions{UseVersioning: true, Version: worker.WorkerDeploymentVersion{DeploymentName: queue, BuildID: serviceBuild}, DefaultVersioningBehavior: workflow.VersioningBehaviorPinned}})
 	w.RegisterWorkflowWithOptions(TaskWorkflow, workflow.RegisterOptions{Name: TaskWorkflowName, VersioningBehavior: workflow.VersioningBehaviorPinned})
 	w.RegisterWorkflowWithOptions(WorkItemWorkflow, workflow.RegisterOptions{Name: WorkWorkflowName, VersioningBehavior: workflow.VersioningBehaviorPinned})
 	w.RegisterActivityWithOptions(func(context.Context, TaskInput) (Control, error) { return Control{}, nil }, activity.RegisterOptions{Name: activityControl})

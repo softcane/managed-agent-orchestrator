@@ -36,13 +36,6 @@ func executionID(memberID string, attempt int64) string {
 	return "execution-" + hash([]string{memberID, strconv.FormatInt(attempt, 10)})[:32]
 }
 
-func memberExecutionID(m Member) string {
-	if m.ExecutionID != "" {
-		return m.ExecutionID
-	}
-	return m.ID
-}
-
 func memberText(m Member) string {
 	if m.Continuation == "" {
 		return m.Text
@@ -102,7 +95,7 @@ func currentMember(r Record, memberID, expectedExecutionID string) (int, error) 
 	if index < 0 {
 		return -1, task.ErrNotFound
 	}
-	if expectedExecutionID == "" || r.Members[index].ExecutionID != expectedExecutionID {
+	if expectedExecutionID == "" || r.Members[index].Attempt < 1 || r.Members[index].ExecutionID != expectedExecutionID {
 		return -1, task.ErrConflict
 	}
 	return index, nil

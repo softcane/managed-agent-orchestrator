@@ -3,8 +3,6 @@ package temporalpayload
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,25 +72,6 @@ func TestContentPublicationConcurrentAndKeySeparated(t *testing.T) {
 	require.Len(t, entries, 2)
 }
 
-func TestLegacyOverflowRemainsReadable(t *testing.T) {
-	root := t.TempDir()
-	key := bytes.Repeat([]byte{3}, 32)
-	archive, err := NewArchive(key, root)
-	require.NoError(t, err)
-	value := strings.Repeat("legacy", 30000)
-	p, err := converter.GetDefaultDataConverter().ToPayload(value)
-	require.NoError(t, err)
-	raw, err := proto.Marshal(p)
-	require.NoError(t, err)
-	id, err := archive.putCiphertext(context.Background(), archive.aead.Seal(nil, nil, raw, []byte(inlineEncoding)))
-	require.NoError(t, err)
-	dc, err := New(key, root)
-	require.NoError(t, err)
-	var got string
-	require.NoError(t, dc.FromPayload(&commonpb.Payload{Metadata: map[string][]byte{converter.MetadataEncoding: []byte(blobEncoding)}, Data: []byte(id)}, &got))
-	require.Equal(t, value, got)
-}
-
 func TestContentCorruptionCannotBeOverwrittenByRetry(t *testing.T) {
 	root := t.TempDir()
 	key := bytes.Repeat([]byte{2}, 32)
@@ -115,7 +94,7 @@ func TestContentCorruptionCannotBeOverwrittenByRetry(t *testing.T) {
 	require.Equal(t, raw, after)
 }
 
-func TestContentIndexUsesHardLinkAndLegacyWireFormat(t *testing.T) {
+func TestContentIndexSharesAuthenticatedPayloadWithHistory(t *testing.T) {
 	root := t.TempDir()
 	key := bytes.Repeat([]byte{5}, 32)
 	value := strings.Repeat("hard-linked", 30000)
@@ -138,10 +117,10 @@ func TestContentIndexUsesHardLinkAndLegacyWireFormat(t *testing.T) {
 	require.NoError(t, err)
 	plain, err := archive.aead.Open(nil, nil, sealed, []byte(inlineEncoding))
 	require.NoError(t, err)
-	var oldPayload commonpb.Payload
-	require.NoError(t, proto.Unmarshal(plain, &oldPayload))
+	var payloadData commonpb.Payload
+	require.NoError(t, proto.Unmarshal(plain, &payloadData))
 	var restored string
-	require.NoError(t, converter.GetDefaultDataConverter().FromPayload(&oldPayload, &restored))
+	require.NoError(t, converter.GetDefaultDataConverter().FromPayload(&payloadData, &restored))
 	require.Equal(t, value, restored)
 }
 
@@ -171,15 +150,4 @@ func TestContentIndexCannotRedirectToAnotherPayload(t *testing.T) {
 	var got string
 	require.NoError(t, dc.FromPayload(a, &got))
 	require.Equal(t, first, got)
-}
-
-// Produce the historical ciphertext-addressed format for compatibility tests only.
-func (a *Archive) putCiphertext(ctx context.Context, data []byte) (string, error) {
-	digest := sha256.Sum256(data)
-	id := hex.EncodeToString(digest[:])
-	_, err := a.publish(ctx, "objects", id, data)
-	if err != nil {
-		return "", err
-	}
-	return id, nil
 }

@@ -36,7 +36,6 @@ type TaskInput struct {
 	State                  *temporalstate.State `json:"state,omitempty"`
 	InspectionRetention    bool                 `json:"inspection_retention,omitempty"`
 	InspectionCleanupSweep int64                `json:"inspection_cleanup_sweep,omitempty"`
-	ContractVersion        string               `json:"contract_version,omitempty"`
 	NextMember             int                  `json:"next_member,omitempty"`
 	MemberPageEnd          int                  `json:"member_page_end,omitempty"`
 	Namespace              string               `json:"namespace"`
@@ -160,8 +159,7 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 			}
 			continue
 		}
-		if snapshot.WaitForCommand &&
-			workflow.GetVersion(ctx, "idle-command-wait", workflow.DefaultVersion, 1) == 1 {
+		if snapshot.WaitForCommand {
 			// A wake may already be buffered from a command saved after Control
 			// ran. Consume it here and start a fresh Control before waiting again.
 			deadline := snapshot.Deadline
@@ -262,7 +260,6 @@ func TaskWorkflow(ctx workflow.Context, input TaskInput) error {
 		delay := input.PollInterval
 		// A new snapshot reports that all remaining cleanup is waiting for
 		// identity readback. Finish the current page sweep before slowing down.
-		// Old recorded snapshots omit the flag and replay the original cadence.
 		if snapshot.WaitingForCleanupIdentity && snapshot.NextMember == 0 {
 			delay = max(delay, 30*time.Second)
 		}

@@ -38,11 +38,6 @@ spec:
             - --headless
             - --db-filename
             - /var/temporal/history.db
-            # Shorten real server drainage checks for the disposable fixture.
-            - --dynamic-config-value
-            - 'matching.wv.VersionDrainageStatusVisibilityGracePeriod="20s"'
-            - --dynamic-config-value
-            - 'matching.wv.VersionDrainageStatusRefreshInterval="10s"'
           ports:
             - containerPort: 7233
           volumeMounts:

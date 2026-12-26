@@ -53,8 +53,7 @@ The service and workers use the same encrypted DataConverter. AES-256-GCM protec
 payload contents. Payloads above 128 KiB use references to immutable encrypted
 files under `--artifact-root`. Repeated identical payloads reuse the same
 encrypted object through a key-scoped content index. The index and object are
-hard links to the same ciphertext. Encryption retains random nonces and the
-existing payload format, so earlier workers can read these objects. The codec
+hard links to the same ciphertext. Encryption uses random nonces. The codec
 verifies object hashes and authenticated encryption before decoding. A missing
 or damaged artifact blocks replay; it is never replaced by empty state. Each serialized artifact is limited to 64 MiB. This bounds encrypted task-state payloads, not repository size; repository bytes stay in Git.
 
@@ -69,18 +68,12 @@ retries succeed. Conflicting bytes cannot overwrite evidence. The API can use
 that archive after Temporal history retention expires. Repository files live in
 Git remotes. Selected Sandboxes use normal Git credentials and origin remotes.
 
-## Worker upgrades
+## Worker startup
 
-Workers register a pinned workflow/activity deployment version. The first version
-initializes unrouted queues; starting a later build does not promote it. Keep the
-old worker version for its outstanding executions and promote new builds explicitly. See the
-[deployment guide](../../docs/deployment.md) for the promotion and retirement
-commands.
-
-Use a fresh development Temporal namespace for v4 if the current namespace
-contains histories from the earlier task contracts. Keep their original workers
-available until the old tasks are settled and their provider resources are
-released.
+Workflow and activity workers pin both queues to one build. The first worker
+initializes an unrouted deployment after both queues register. Restart workers
+with the same build ID to resume outstanding tasks. Startup rejects another
+current build or a deployment that is ramping traffic.
 
 ## Verification
 

@@ -47,11 +47,10 @@ type SecretReference struct {
 
 // Binding is an accepted snapshot. It contains credential references, never values.
 type Binding struct {
-	// ContractVersion fences historical execution policies from the current API.
-	ContractVersion       string          `json:"contract_version,omitempty"`
+	Pool *EnvironmentPool `json:"environment_pool,omitempty"`
 	QueueScope            string          `json:"queue_scope,omitempty"`
 	Provider              string          `json:"provider"`
-	Mode                  string          `json:"mode,omitempty"`
+	Mode                  string          `json:"mode"`
 	Account               string          `json:"account"`
 	RuntimeScope          string          `json:"runtime_scope"`
 	AgentID               string          `json:"agent_id"`
@@ -71,8 +70,6 @@ type Binding struct {
 	ContainerName         string          `json:"container_name"`
 	WorkingDirectory      string          `json:"working_directory"`
 	CredentialRef         SecretReference `json:"credential_ref"`
-	TimeoutSeconds        int64           `json:"timeout_seconds"`
-	BudgetUSDCents        int64           `json:"budget_usd_cents,omitempty"`
 	Review                string          `json:"review,omitempty"`
 	ContainerSize         string          `json:"container_size,omitempty"`
 	ProviderConfig        string          `json:"provider_config,omitempty"`
@@ -82,7 +79,6 @@ type Binding struct {
 type Workflow struct {
 	Repositories        map[string]RepositoryCheckout `json:"repositories,omitempty"`
 	InspectionRetention bool                          `json:"inspection_retention,omitempty"`
-	ContractVersion     string                        `json:"contract_version,omitempty"`
 	Timeout             time.Duration                 `json:"timeout,omitempty"`
 	Policy              *Policy                       `json:"policy,omitempty"`
 
@@ -134,9 +130,6 @@ type PollObservation struct {
 	Failure       string `json:"failure,omitempty"`
 	HTTPStatus    int    `json:"http_status,omitempty"`
 }
-
-// MaxClaimPollHistory bounds empty and safely retired poll receipts per execution.
-const MaxClaimPollHistory = 256
 
 // ConfirmsEmptyQueue identifies a complete empty response, not missing evidence.
 func (o PollObservation) ConfirmsEmptyQueue() bool {
@@ -205,12 +198,6 @@ func observedNativeID(id string) bool {
 	return true
 }
 
-// ClaimObserver supplements one mutating poll with safe immutable evidence.
-// Implementations must omit raw errors, response bodies and secret values.
-type ClaimObserver interface {
-	ObserveClaim(context.Context, Binding) (Claim, bool, PollObservation, error)
-}
-
 // Result preserves a named output and its provider provenance.
 type Result struct {
 	ID        string `json:"id"`
@@ -224,6 +211,8 @@ type Result struct {
 
 // Record is durable task state; its Claim secret is never public JSON.
 type Record struct {
+	// PoolProbe is the durable zero-based reservation sequence, never a provider retry.
+	PoolProbe         int64                 `json:"pool_probe,omitempty"`
 	PauseRevision     int64                 `json:"pause_revision,omitempty"`
 	PauseStage        PauseStage            `json:"pause_stage,omitempty"`
 	ResourcesRetained bool                  `json:"resources_retained,omitempty"`
@@ -300,7 +289,8 @@ type Runtime interface {
 	Verify(context.Context, Binding) (Binding, error)
 	Create(context.Context, CreateRequest) (Session, error)
 	Find(context.Context, CreateRequest) (Session, bool, error)
-	Claim(context.Context, Binding) (Claim, bool, error)
+	// ObserveClaim polls once and returns sanitized evidence of that response.
+	ObserveClaim(context.Context, Binding) (Claim, bool, PollObservation, error)
 	Acknowledge(context.Context, Binding, Claim) error
 	StopWork(context.Context, Binding, Claim) error
 	Observe(context.Context, CreateRequest, string, Claim) (Observation, error)

@@ -22,7 +22,7 @@ func (s evidenceStore) Get(context.Context, string, string) (durable.Task, error
 
 func TestPendingHumanQuestionBlocksNextEffectInSameNativeBatch(t *testing.T) {
 	t.Parallel()
-	state := durable.Task{ID: "team", Namespace: "research", ContractVersion: task.DeadlineContract, Deadline: time.Now().Add(time.Hour), DesiredState: durable.Running, State: durable.Running,
+	state := durable.Task{ID: "team", Namespace: "research", Deadline: time.Now().Add(time.Hour), DesiredState: durable.Running, State: durable.Running,
 		WorkItems: []durable.WorkItem{{ID: "lead", Role: "coordinator", ActiveAttempt: 1, Attempts: []durable.Attempt{{Generation: 1, ExecutionID: "exec"}}}},
 		Plans:     []durable.Plan{{ID: "plan", Text: "Wait for caller scope decision"}},
 		Questions: []durable.Question{{ID: "question", MemberID: "lead", WorkItemIDs: []string{"lead"}}},

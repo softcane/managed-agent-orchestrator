@@ -105,14 +105,46 @@ func TestCatalogAdmissionAndResolve(t *testing.T) {
 		binding.ProfileGeneration != 1 || binding.AgentGeneration != 1 || binding.EnvironmentGeneration != 1 ||
 		binding.AgentUID == "" || binding.EnvironmentUID == "" || binding.ProfileUID == "" ||
 		binding.Provider != "anthropic" || binding.Account != "research" || binding.TemplateName != "analyst-sandbox" ||
-		binding.TimeoutSeconds != 0 || binding.BudgetUSDCents != 0 || binding.WorkingDirectory != "/workspace" ||
-		binding.ContractVersion != task.DeadlineContract || resolved.ContractVersion != task.DeadlineContract ||
+		binding.WorkingDirectory != "/workspace" ||
 		resolved.Timeout != 2*time.Hour || resolved.Policy == nil || !resolved.Policy.RequireIndependentReview {
 		t.Fatalf("wrong workflow snapshot: %+v", resolved)
 	}
 	if _, err := catalog.Resolve(ctx, "default", "sales-calculation"); !errors.Is(err, task.ErrNotFound) {
 		t.Fatalf("other namespace resolve error = %v", err)
 	}
+	t.Run("anthropic-environment-pool", func(t *testing.T) {
+		standby := example["Environment"].DeepCopy()
+		unstructured.RemoveNestedField(standby.Object, "metadata")
+		standby.SetNamespace("research")
+		standby.SetName("standby")
+		mustSetNestedField(t, standby, "standby-native", "spec", "source", "id")
+		if err := kubeClient.Create(ctx, standby); err != nil {
+			t.Fatal(err)
+		}
+		pooled := example["Profile"].DeepCopy()
+		unstructured.RemoveNestedField(pooled.Object, "metadata")
+		pooled.SetNamespace("research")
+		pooled.SetName("pooled")
+		entries := []any{map[string]any{"environmentRef": map[string]any{"name": "standby"}, "credentialRef": map[string]any{"name": "standby-key", "key": "key"}}}
+		mustSetNestedField(t, pooled, entries, "spec", "environmentPool")
+		if err := kubeClient.Create(ctx, pooled); err != nil {
+			t.Fatal(err)
+		}
+		got, err := catalog.ResolveProfile(ctx, "research", "pooled")
+		if err != nil || got.Pool == nil || len(got.Pool.Entries) != 2 || got.Pool.Entries[1].ID != "standby-native" || got.Pool.Entries[1].CredentialRef.Name != "standby-key" || got.Pool.Entries[1].UID == "" {
+			t.Fatal("pool snapshot is incomplete")
+		}
+		mustSetNestedField(t, standby, binding.EnvironmentID, "spec", "source", "id")
+		if err := kubeClient.Update(ctx, standby); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catalog.ResolveProfile(ctx, "research", "pooled"); !errors.Is(err, task.ErrInvalid) {
+			t.Fatal("duplicate native ID admitted through an alias")
+		}
+		if got.Pool.Entries[1].ID != "standby-native" {
+			t.Fatal("admitted pool changed after catalog edit")
+		}
+	})
 	t.Run("explicit-review-choice", func(t *testing.T) {
 		obj := example["WorkflowTemplate"].DeepCopy()
 		obj.SetName("without-review")

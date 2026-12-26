@@ -131,7 +131,6 @@ type Task struct {
 	WorkspaceRetention  bool          `json:"workspace_retention,omitempty"`
 	InspectionRetention bool          `json:"inspection_retention,omitempty"`
 	CleanupRequested    bool          `json:"cleanup_requested,omitempty"`
-	ContractVersion     string        `json:"contract_version,omitempty"`
 	Deadline            time.Time     `json:"deadline,omitzero"`
 	ID                  string        `json:"id"`
 	Namespace           string        `json:"namespace"`

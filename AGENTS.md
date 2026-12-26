@@ -18,7 +18,9 @@ create or work claim. Preserve identities across restarts. Never log or expose p
 credentials, work secrets, database URLs, or raw provider errors.
 
 Run formatting, go vet, race-enabled unit tests, lint, and the disposable Temporal
-integration journey. The orchestrator has no application PostgreSQL dependency or
+integration journey. For changes to the protocols in `test/formal/README.md`,
+run `make test-formal` and keep the model and Go comparison aligned with the
+intended contract. The orchestrator has no application PostgreSQL dependency or
 built-in caller authentication; deployments supply their own access control.
 Automated tests default to simulators. Live execution requires
 an explicit user request; this file does not authorize one. For an authorized live run,

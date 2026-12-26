@@ -13,7 +13,7 @@ func ValidateUpdateAt(previous, next Task, now time.Time) error {
 	if previous.ID != next.ID || previous.Namespace != next.Namespace || previous.Backend != Backend || next.Backend != Backend || !previous.CreatedAt.Equal(next.CreatedAt) || previous.Started && !next.Started || previous.DesiredState == Cancelled && next.DesiredState != Cancelled || terminalState(previous.State) && next.State != previous.State {
 		return task.ErrInvalid
 	}
-	if previous.ContractVersion != next.ContractVersion || previous.InspectionRetention != next.InspectionRetention || previous.WorkspaceRetention && !next.WorkspaceRetention || !previous.Deadline.Equal(next.Deadline) {
+	if previous.InspectionRetention != next.InspectionRetention || previous.WorkspaceRetention && !next.WorkspaceRetention || !previous.Deadline.Equal(next.Deadline) {
 		return task.ErrInvalid
 	}
 	if err := validateCleanupUpdate(previous, next); err != nil {

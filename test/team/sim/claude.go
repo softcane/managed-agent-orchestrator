@@ -16,7 +16,7 @@ func (s *Simulator) claude(w http.ResponseWriter, r *http.Request) {
 	}
 	if id, ok := strings.CutPrefix(path, "environments/"); ok && r.Method == http.MethodGet && !strings.Contains(id, "/") {
 		mode := "cloud"
-		if id == s.claudeEnvironment() {
+		if s.environmentKey(id) != "" {
 			mode = "self_hosted"
 		}
 		writeJSON(w, map[string]any{"id": id, "type": "environment", "config": map[string]string{"type": mode}})

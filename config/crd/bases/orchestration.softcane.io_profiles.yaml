@@ -66,6 +66,53 @@ spec:
                 - Medium
                 - Large
                 type: string
+              environmentPool:
+                description: |-
+                  EnvironmentPool lists additional self-hosted Anthropic environments in
+                  preference order. The primary environmentRef is tried first.
+                items:
+                  description: PoolEnvironment pairs a standby environment with its
+                    own connector credential.
+                  properties:
+                    credentialRef:
+                      description: CredentialRef selects the corresponding environment
+                        key in this namespace.
+                      properties:
+                        key:
+                          description: Key selects one entry in the Secret.
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9._-]+$
+                          type: string
+                        name:
+                          description: Name is the Secret name in this object's namespace.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - key
+                      - name
+                      type: object
+                    environmentRef:
+                      description: EnvironmentRef names an Anthropic Environment in
+                        this namespace.
+                      properties:
+                        name:
+                          description: Name is the name of the referenced object in
+                            this object's namespace.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - credentialRef
+                  - environmentRef
+                  type: object
+                maxItems: 7
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
               environmentRef:
                 description: EnvironmentRef selects the provider environment in this
                   namespace.
@@ -164,6 +211,10 @@ spec:
             - environmentRef
             type: object
             x-kubernetes-validations:
+            - message: a pool requires self-hosted mode and distinct standby environments
+              rule: '!has(self.environmentPool) || ((!has(self.mode) || self.mode
+                == ''SelfHosted'') && self.environmentPool.all(e, e.environmentRef.name
+                != self.environmentRef.name))'
             - message: SelfHosted requires sandbox and Hosted forbids it
               rule: (!has(self.mode) || self.mode == 'SelfHosted') == has(self.sandbox)
             - message: Profile timeoutSeconds and spendControl were removed

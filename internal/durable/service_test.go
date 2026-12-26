@@ -51,7 +51,7 @@ func clone(t Task) Task {
 }
 func fixture(t *testing.T) (*Service, *memoryStore) {
 	t.Helper()
-	store := &memoryStore{record: Task{ID: "task", Namespace: "ns", Backend: Backend, Revision: 1, DesiredState: Running, State: Running, ContractVersion: task.DeadlineContract, Deadline: time.Now().Add(time.Hour), CreatedAt: time.Now().UTC()}}
+	store := &memoryStore{record: Task{ID: "task", Namespace: "ns", Backend: Backend, Revision: 1, DesiredState: Running, State: Running, Deadline: time.Now().Add(time.Hour), CreatedAt: time.Now().UTC()}}
 	svc, err := NewService(store)
 	if err != nil {
 		t.Fatal(err)
@@ -460,7 +460,7 @@ func TestElapsedContractRejectsWorkAndPreservesCleanup(t *testing.T) {
 	t.Parallel()
 	svc, store := fixture(t)
 	ctx := t.Context()
-	store.record.ContractVersion = task.DeadlineContract
+
 	store.record.Deadline = time.Now().Add(time.Hour)
 	if err := svc.RegisterWork(ctx, "ns", "task", "member", "coordinator", "execution", 1); err != nil {
 		t.Fatal(err)
@@ -508,7 +508,7 @@ func TestCleanupCanAcknowledgeEarlierCancellationOrCompletionAfterDeadline(t *te
 	t.Run("cancel", func(t *testing.T) {
 		svc, store := fixture(t)
 		ctx := t.Context()
-		store.record.ContractVersion = task.DeadlineContract
+
 		store.record.Deadline = time.Now().Add(time.Hour)
 		var receipts []Receipt
 		for _, kind := range []string{"pause", "resume", "cancel"} {
@@ -551,7 +551,7 @@ func TestCleanupCanAcknowledgeEarlierCancellationOrCompletionAfterDeadline(t *te
 	})
 	t.Run("completion", func(t *testing.T) {
 		svc, store := fixture(t)
-		store.record.ContractVersion = task.DeadlineContract
+
 		store.record.Deadline = time.Now().Add(-time.Minute)
 		if err := svc.SetState(t.Context(), "ns", "task", "completed"); err != nil {
 			t.Fatal(err)
@@ -569,7 +569,7 @@ func TestCleanupAfterTerminalOutcomeKeepsOriginalOutcome(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			svc, store := fixture(t)
 			ctx := t.Context()
-			store.record.ContractVersion = task.DeadlineContract
+
 			store.record.InspectionRetention = true
 			store.record.Deadline = time.Now().Add(-time.Minute)
 			store.record.State = state
@@ -634,7 +634,7 @@ func TestActiveCleanupSupersedesPendingCommandsAndFinishesCancellation(t *testin
 	t.Parallel()
 	svc, store := fixture(t)
 	ctx := t.Context()
-	store.record.ContractVersion = task.DeadlineContract
+
 	store.record.Deadline = time.Now().Add(time.Hour)
 	if _, _, err := svc.Command(ctx, "ns", "task", "owner", "purge", CommandInput{Kind: "cleanup"}); !errors.Is(err, task.ErrConflict) {
 		t.Fatalf("cleanup without retention: %v", err)

@@ -189,7 +189,33 @@ func (s *Service) verifyBinding(ctx context.Context, namespace string, binding t
 			return task.Binding{}, err
 		}
 	}
-	return s.runtime.Verify(ctx, binding)
+	if binding.Pool == nil {
+		return s.runtime.Verify(ctx, binding)
+	}
+	entries := binding.Pool.Entries
+	if binding.Provider != "anthropic" || !task.IsSelfHosted(binding) || len(entries) < 2 || len(entries) > 8 || entries[0] != binding.PoolEntry() {
+		return task.Binding{}, task.ErrInvalid
+	}
+	binding.Pool = nil
+	verified := &task.EnvironmentPool{}
+	for _, entry := range entries {
+		option, err := s.runtime.Verify(ctx, binding.WithEnvironment(entry))
+		if err != nil {
+			return task.Binding{}, err
+		}
+		if option.EnvironmentID != entry.ID || option.QueueScope == "" || option.RuntimeScope == "" || option.AgentVersion < 1 {
+			return task.Binding{}, task.ErrInvalid
+		}
+		if binding.AgentVersion == 0 {
+			binding.AgentVersion = option.AgentVersion
+		}
+		if binding.AgentVersion != option.AgentVersion {
+			return task.Binding{}, task.ErrConflict
+		}
+		verified.Entries = append(verified.Entries, option.PoolEntry())
+	}
+	binding.Pool = verified
+	return binding.WithEnvironment(verified.Entries[0]), nil
 }
 
 // Get returns current graph state; transport views must redact provider snapshots.
@@ -203,7 +229,7 @@ func (s *Service) GetResult(ctx context.Context, namespace, id, resultID string)
 }
 
 func validateSpec(spec task.Workflow) error {
-	if spec.ContractVersion != task.DeadlineContract || spec.Timeout <= 0 || len(task.Outputs(spec)) == 0 {
+	if spec.Timeout <= 0 || len(task.Outputs(spec)) == 0 {
 		return task.ErrInvalid
 	}
 	return nil

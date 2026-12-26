@@ -59,7 +59,7 @@ func TestSendMessageDefersUntilRootToolSettles(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
-			request.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&request.Workflow.Binding)
 			message := task.Message{ID: "message_test", Text: "Please review the new commit."}
 			if err := client.SendMessage(t.Context(), request, testSession, message); !errors.Is(err, task.ErrNotDispatched) || posts.Load() != 0 {
 				t.Fatalf("pending root call was not deferred: posts=%d err=%v", posts.Load(), err)
@@ -101,7 +101,7 @@ func TestSendMessageMarksOnlyPreTransferFailure(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
-			request.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+			client.bindTestScopes(&request.Workflow.Binding)
 			message := task.Message{ID: "message_test", Text: "Please review the new commit."}
 			if err := client.SendMessage(t.Context(), request, testSession, message); !errors.Is(err, task.ErrNotDispatched) || posts.Load() != 0 {
 				t.Fatalf("preflight failure wasn't safe: posts=%d err=%v", posts.Load(), err)
@@ -137,7 +137,7 @@ func TestSendMessageRechecksAuthorityAfterReadinessScan(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	request.Workflow.Binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&request.Workflow.Binding)
 	ctx := task.WithMessageDispatchCheck(t.Context(), func(context.Context) error {
 		if revoked.Load() {
 			return task.ErrConflict

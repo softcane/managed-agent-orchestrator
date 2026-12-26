@@ -45,11 +45,11 @@ func (w *persistentPreparationWorkspace) Release(_ context.Context, record task.
 }
 
 func TestPersistentPreparationRequiresVerifiedStorageBeforeRelease(t *testing.T) {
-	for _, scenario := range []string{"same-pvc", "same-pod-retry", "new-attempt", "different-pvc", "legacy-receipt", "unreconciled-pod", "emptydir"} {
+	for _, scenario := range []string{"same-pvc", "same-pod-retry", "new-attempt", "different-pvc", "missing-pvc-uid", "unreconciled-pod", "emptydir"} {
 		t.Run(scenario, func(t *testing.T) {
 			deadline := time.Now().Add(time.Hour)
 			records := &preparationRecords{record: durable.Task{Namespace: "ns", ID: "team", Backend: durable.Backend, Revision: 1,
-				ContractVersion: task.DeadlineContract, Deadline: deadline, DesiredState: durable.Running, State: durable.Running,
+				Deadline: deadline, DesiredState: durable.Running, State: durable.Running,
 				WorkItems: []durable.WorkItem{{ID: "worker", Role: "worker", ActiveAttempt: 1, Attempts: []durable.Attempt{{Generation: 1, ExecutionID: "execution"}}}}}}
 			service, err := durable.NewService(records)
 			if err != nil {
@@ -77,7 +77,7 @@ func TestPersistentPreparationRequiresVerifiedStorageBeforeRelease(t *testing.T)
 				ws.podID = "pod-1"
 			case "different-pvc":
 				ws.storageID = "pvc-2"
-			case "legacy-receipt":
+			case "missing-pvc-uid":
 				records.record.Restorations[0].StorageID = ""
 			case "new-attempt":
 				records.record.WorkItems[0].Attempts[0].Revoked = true
@@ -90,7 +90,7 @@ func TestPersistentPreparationRequiresVerifiedStorageBeforeRelease(t *testing.T)
 			}
 			err = tools.PrepareExecution(t.Context(), "ns", "team", "worker", execution.ID)
 			switch scenario {
-			case "different-pvc", "legacy-receipt", "unreconciled-pod":
+			case "different-pvc", "missing-pvc-uid", "unreconciled-pod":
 				if !errors.Is(err, task.ErrConflict) || ws.initializations != 1 || ws.releases != 1 {
 					t.Fatalf("unproven storage was modified or released: %v initializations=%d releases=%d", err, ws.initializations, ws.releases)
 				}

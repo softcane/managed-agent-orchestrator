@@ -124,7 +124,16 @@ type EnvironmentList struct {
 	Items           []Environment `json:"items"`
 }
 
+// PoolEnvironment pairs a standby environment with its own connector credential.
+type PoolEnvironment struct {
+	// EnvironmentRef names an Anthropic Environment in this namespace.
+	EnvironmentRef LocalReference `json:"environmentRef"`
+	// CredentialRef selects the corresponding environment key in this namespace.
+	CredentialRef SecretReference `json:"credentialRef"`
+}
+
 // ProfileSpec pairs catalog resources with a provider account and compute settings.
+// +kubebuilder:validation:XValidation:rule="!has(self.environmentPool) || ((!has(self.mode) || self.mode == 'SelfHosted') && self.environmentPool.all(e, e.environmentRef.name != self.environmentRef.name))",message="a pool requires self-hosted mode and distinct standby environments"
 // +kubebuilder:validation:XValidation:rule="(!has(self.mode) || self.mode == 'SelfHosted') == has(self.sandbox)",message="SelfHosted requires sandbox and Hosted forbids it"
 // +kubebuilder:validation:XValidation:rule="!has(self.timeoutSeconds) && !has(self.spendControl)",message="Profile timeoutSeconds and spendControl were removed"
 type ProfileSpec struct {
@@ -132,6 +141,13 @@ type ProfileSpec struct {
 	AgentRef LocalReference `json:"agentRef"`
 	// EnvironmentRef selects the provider environment in this namespace.
 	EnvironmentRef LocalReference `json:"environmentRef"`
+	// EnvironmentPool lists additional self-hosted Anthropic environments in
+	// preference order. The primary environmentRef is tried first.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=7
+	EnvironmentPool []PoolEnvironment `json:"environmentPool,omitempty"`
 	// Account names a provider account configured in the orchestrator deployment.
 	// +kubebuilder:validation:MaxLength=128
 	// +kubebuilder:validation:Pattern=`^\S+$`

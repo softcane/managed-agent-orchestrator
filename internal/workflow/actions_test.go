@@ -28,8 +28,8 @@ func TestCallsHoldOversizedArgumentsWithoutStoppingOtherMembers(t *testing.T) {
 	r := causalRecord()
 	store := &fixtureWorkflowStore{}
 	e := Engine{
-		Now: time.Now, store: store, executions: fixtureExecutionStore{
-			records: map[string]task.Record{"lead": {RuntimeConnected: true}, "worker": {RuntimeConnected: true}},
+		Now: time.Now, store: store, Tools: &preparationTools{}, executions: fixtureExecutionStore{
+			records: map[string]task.Record{executionID("lead", 1): {RuntimeConnected: true}, executionID("worker", 1): {RuntimeConnected: true}},
 		},
 		runtime: fixtureRuntime{
 			calls: map[string][]task.ToolCall{
@@ -168,10 +168,10 @@ func TestChangedCallPersistsItsHoldWhenGraphIsAlreadyHeld(t *testing.T) {
 	}
 }
 
-func TestDeadlineContractAssignmentsKeepDependenciesAndIgnoreLegacyQuotas(t *testing.T) {
+func TestAssignmentsRequireSavedDependencies(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
-	r.Workflow.ContractVersion = task.DeadlineContract
+
 
 	r.Workflow.Roles = []task.Role{
 		{Name: "developer", DelegateRoles: []string{"tester"}},
@@ -198,7 +198,7 @@ func TestDeadlineContractAssignmentsKeepDependenciesAndIgnoreLegacyQuotas(t *tes
 		t.Fatal(err)
 	}
 	tester := r.Members[2]
-	if tester.Depth != 2 || tester.Workflow.ContractVersion != task.DeadlineContract || tester.WorkKey != "" {
+	if tester.Depth != 2 || tester.ExecutionID != executionID(tester.ID, 1) || tester.WorkKey != "" {
 		t.Fatal("dependency role did not retain correct assignment and contract")
 	}
 	if err := checkCompletion(r, map[string]bool{"developer-result": true}, ""); err == nil {
@@ -218,7 +218,7 @@ func TestDeadlineContractAssignmentsKeepDependenciesAndIgnoreLegacyQuotas(t *tes
 func TestDeadlineContractActionsDoNotHoldLargeGraphAndStatusHasMorePages(t *testing.T) {
 	t.Parallel()
 	r := causalRecord()
-	r.Workflow.ContractVersion = task.DeadlineContract
+
 	r.Deadline = time.Now().Add(time.Hour)
 	text := strings.Repeat("a", 1<<20)
 	for i := range 17 {
@@ -229,13 +229,13 @@ func TestDeadlineContractActionsDoNotHoldLargeGraphAndStatusHasMorePages(t *test
 	}
 	store := &fixtureWorkflowStore{}
 	e := Engine{
-		Now: time.Now, store: store, executions: fixtureExecutionStore{
-			records: map[string]task.Record{"lead": {RuntimeConnected: true}},
+		Now: time.Now, store: store, Tools: &preparationTools{}, executions: fixtureExecutionStore{
+			records: map[string]task.Record{executionID("lead", 1): {RuntimeConnected: true}},
 		},
 		runtime: fixtureRuntime{calls: map[string][]task.ToolCall{"lead-session": {{ID: "status-page", Name: "workflow_status", Arguments: `{"offset":64}`}}}},
 	}
 	if err := e.callsFor(t.Context(), &r, "lead"); err != nil || r.AdmissionHeld || len(r.Actions) != 18 {
-		t.Fatalf("task-timeout graph at legacy byte/receipt limit did not accept status: held=%v actions=%d error=%v", r.AdmissionHeld, len(r.Actions), err)
+		t.Fatalf("large graph did not accept status: held=%v actions=%d error=%v", r.AdmissionHeld, len(r.Actions), err)
 	}
 	var page struct {
 		Results    []ResultRef `json:"results"`

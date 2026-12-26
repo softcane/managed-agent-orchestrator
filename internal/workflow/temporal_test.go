@@ -32,7 +32,7 @@ func (s *temporalExecutionStore) Create(_ context.Context, r task.Record) (task.
 }
 
 func temporalRecord() Record {
-	return Record{ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "running", WorkRevision: 1, Deadline: time.Now().Add(time.Hour), Workflow: task.Workflow{ContractVersion: task.DeadlineContract, Timeout: time.Hour}, Members: []Member{{ID: "lead", ExecutionID: executionID("lead", 1), Attempt: 1, Role: "coordinator", State: task.Accepted, Workflow: task.Workflow{Binding: task.Binding{TimeoutSeconds: 60}}}}}
+	return Record{ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "running", WorkRevision: 1, Deadline: time.Now().Add(time.Hour), Workflow: task.Workflow{Timeout: time.Hour}, Members: []Member{{ID: "lead", ExecutionID: executionID("lead", 1), Attempt: 1, Role: "coordinator", State: task.Accepted, Workflow: task.Workflow{Binding: task.Binding{Mode: task.SelfHosted}}}}}
 }
 
 func TestHoldRecoveryIsFencedMetadataAndPreservesEvidence(t *testing.T) {
@@ -95,7 +95,7 @@ func TestTemporalOwnershipAndAttemptFence(t *testing.T) {
 	}
 	store.saved.ExecutionBackend = ""
 	if _, err := engine.Snapshot(t.Context(), r.Namespace, r.ID); !errors.Is(err, task.ErrConflict) {
-		t.Fatalf("temporal adopted legacy record: %v", err)
+		t.Fatalf("accepted a record without Temporal ownership: %v", err)
 	}
 }
 
@@ -561,7 +561,7 @@ func TestUnstartedSuspensionRefusesDispatchedCreate(t *testing.T) {
 func TestDeadlineContractReplacementExceedsOldAttemptCapWithoutRenewingDeadline(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
-	r.Workflow.ContractVersion = task.DeadlineContract
+
 
 	r.Workflow.Policy = &task.Policy{}
 	m := &r.Members[0]
@@ -601,7 +601,7 @@ func TestDeadlineContractReplacementExceedsOldAttemptCapWithoutRenewingDeadline(
 func TestDeadlineContractMessageRecoveryRetainsOriginWithoutNesting(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
-	r.Workflow.ContractVersion = task.DeadlineContract
+
 	addressee := r.Members[0].ID
 	const originalBody = "Distinct original message body"
 	const originalID = "original-message"

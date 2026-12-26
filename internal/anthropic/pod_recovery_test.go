@@ -15,7 +15,6 @@ import (
 
 func TestPodRecoverySettlesOnlyOwnedUnansweredNativeCalls(t *testing.T) {
 	req := testCreate()
-	req.Workflow.Binding.Mode = task.SelfHosted
 	var answered, foreign, denied, stopped atomic.Bool
 	var posts atomic.Int32
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +146,7 @@ func TestCleanupForceStopsWorkAlreadyStopping(t *testing.T) {
 		}
 	})
 	binding := testBinding()
-	binding.RuntimeScope = client.runtimeScope(testEnv)
+	client.bindTestScopes(&binding)
 	if err := client.StopWork(t.Context(), binding, task.Claim{ID: testWork, SessionID: testSession}); err != nil || !stopped.Load() {
 		t.Fatal("dead worker kept cleanup waiting", err)
 	}

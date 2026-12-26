@@ -82,7 +82,7 @@ func TestProviderConnectionClearsOnlyConnectionWait(t *testing.T) {
 	}
 }
 
-func TestLaunchingWithLostLegacyClaimSecretHoldsBeforeAcknowledgementOrCompute(t *testing.T) {
+func TestLaunchingWithMissingClaimSecretHoldsBeforeAcknowledgementOrCompute(t *testing.T) {
 	record := executionRecord()
 	record.State = Launching
 	record.Workflow.Binding.Mode = SelfHosted
@@ -100,7 +100,7 @@ func TestLaunchingWithLostLegacyClaimSecretHoldsBeforeAcknowledgementOrCompute(t
 	got := store.record
 	if got.State != Held || got.Reason != "sandbox_claim_secret_missing" || got.ComputeAttempted || got.ClaimAcknowledged ||
 		got.SessionID != record.SessionID || got.Claim != record.Claim {
-		t.Fatalf("incorrect legacy launch state %s with reason %q", got.State, got.Reason)
+		t.Fatalf("incorrect launch state %s with reason %q", got.State, got.Reason)
 	}
 	if runtime.acknowledgements != 0 || runtime.claims != 0 || runtime.inspections != 0 {
 		t.Fatal("lost original claim secret dispatched provider work")

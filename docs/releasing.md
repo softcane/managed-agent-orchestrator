@@ -57,13 +57,18 @@ From the reviewed source tree:
 make fmt build vet test lint
 make generate
 git diff --exit-code -- api config/crd/bases
+make test-formal
+export TEMPORAL_EVIDENCE_DIR="$(mktemp -d)"
+export MAO_OPERATIONAL_EVIDENCE="$(mktemp -d)"
 make test-integration
 make test-operational
+make replay-traces
 make test-chart test-chart-install
 make worker-images test-images
 ```
 
-Chart checks need Helm 4 and yq v4. Full CI additionally runs pinned actionlint,
+The recovery checks use Java, curl and shasum. Chart checks need Helm 4 and
+yq v4. Full CI additionally runs pinned actionlint,
 ShellCheck and govulncheck. Include ShellCheck on PATH when running actionlint
 locally; without it, embedded shell checks are skipped. `hack/install-ci-tools.sh` installs the pinned Linux amd64 CI tools
 into a supplied directory; it is not a general workstation installer.

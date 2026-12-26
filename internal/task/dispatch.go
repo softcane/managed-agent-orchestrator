@@ -10,11 +10,6 @@ import (
 // mutation endpoint. Network or response errors after dispatch never carry it.
 var ErrNotDispatched = errors.New("provider mutation not dispatched")
 
-// ReplyNotDispatched wraps a preparation failure for a deadline-contract reply.
-func ReplyNotDispatched(err error) error {
-	return MutationNotDispatched(err)
-}
-
 // MutationNotDispatched marks a failure that occurred before the mutation endpoint was called.
 func MutationNotDispatched(err error) error {
 	if err == nil {

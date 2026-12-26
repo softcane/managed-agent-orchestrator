@@ -12,9 +12,9 @@ func TestReleasePersistsWorkerStopWithoutStoppingTeam(t *testing.T) {
 	r := releasableWorkflow()
 	store := &fixtureWorkflowStore{}
 	e := Engine{
-		Now: time.Now, store: store,
+		Now: time.Now, store: store, Tools: &preparationTools{},
 		executions: fixtureExecutionStore{records: map[string]task.Record{
-			"lead": {RuntimeConnected: true}, "worker": {RuntimeConnected: true},
+			executionID("lead", 1): {RuntimeConnected: true}, executionID("worker", 1): {RuntimeConnected: true},
 		}},
 		runtime: fixtureRuntime{calls: map[string][]task.ToolCall{
 			"lead-session": {{ID: "release", Name: "workflow_release", Arguments: `{"member_id":"worker"}`}},

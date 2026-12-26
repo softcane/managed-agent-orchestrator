@@ -78,7 +78,7 @@ func New(record graph.Record, digest string) *State {
 	record = clone(record)
 	record.Revision = 1
 	return &State{Receipt: clone(record), Digest: digest, Graph: record,
-		Durable: durable.Task{ContractVersion: record.Workflow.ContractVersion, InspectionRetention: record.Workflow.InspectionRetention,
+		Durable: durable.Task{InspectionRetention: record.Workflow.InspectionRetention,
 			ID: record.ID, Namespace: record.Namespace, Backend: durable.Backend, Revision: 1, Started: true,
 			DesiredState: durable.Running, State: "accepted", CreatedAt: record.CreatedAt, UpdatedAt: record.CreatedAt, Deadline: record.Deadline},
 		Executions: make(map[string]task.Record), Results: make(map[string]graph.Result), Pages: make(map[string][]byte), Locks: make(map[string]Lock)}
@@ -97,6 +97,9 @@ func Register(ctx workflow.Context, state *State) error {
 		return err
 	}
 	return workflow.SetUpdateHandler(ctx, UpdateName, func(updateCtx workflow.Context, req Request) (Response, error) {
+		if req.Kind == poolUpdate {
+			return state.selectEnvironment(updateCtx, req)
+		}
 		if lookup, ok := state.crossTaskRetirement(req, workflow.Now(updateCtx)); ok {
 			check := workflow.WithLocalActivityOptions(updateCtx, workflow.LocalActivityOptions{
 				StartToCloseTimeout: 5 * time.Second,
@@ -271,7 +274,7 @@ func (s *State) allowed(record task.Record, now time.Time) bool {
 }
 
 func (s *State) createExecution(req Request, now time.Time) (Response, error) {
-	if req.Execution == nil || req.ClaimSecret != "" || req.Execution.PauseStage != "" || req.Execution.PauseRevision != 0 || req.Execution.CreateFailure != nil {
+	if req.Execution == nil || req.Execution.PoolProbe != 0 || (req.Execution.Workflow.Binding.Pool != nil && (req.Execution.RuntimeEnvironmentID != "" || req.Execution.CreateAttempted || req.Execution.ClaimAttempted || req.Execution.ComputeAttempted || req.Execution.SessionID != "")) || req.ClaimSecret != "" || req.Execution.PauseStage != "" || req.Execution.PauseRevision != 0 || req.Execution.CreateFailure != nil {
 		return Response{}, task.ErrInvalid
 	}
 	r := clone(*req.Execution)
@@ -313,9 +316,17 @@ func (s *State) saveExecution(req Request, now time.Time) (Response, error) {
 		return Response{}, task.ErrNotFound
 	}
 	old.Claim.Secret = string(s.ExecutionClaimSecrets[r.ID])
-	if r.Claim.Secret != "" && old.Claim.Secret == "" &&
-		(!old.ClaimAttempted || old.ClaimObservation != nil || old.Claim.ID != "" || !hasOriginalClaimSecretEvidence(r)) {
-		return Response{}, task.ErrInvalid
+	if r.PoolProbe != old.PoolProbe || old.Workflow.Binding.Pool != nil && (old.RuntimeEnvironmentID != r.RuntimeEnvironmentID || old.RuntimeEnvironmentID == "" && (r.CreateAttempted || r.ClaimAttempted || r.ComputeAttempted || r.SessionID != "")) {
+		return Response{}, task.ErrConflict
+	}
+	if old.Claim.Secret == "" {
+		hasSecret := r.Claim.Secret != ""
+		if hasSecret != hasOriginalClaimSecretEvidence(r) {
+			return Response{}, task.ErrInvalid
+		}
+		if hasSecret && (!old.ClaimAttempted || old.ClaimObservation != nil || old.Claim.ID != "") {
+			return Response{}, task.ErrInvalid
+		}
 	}
 	if !s.fenced(r.ID, req.Owner, now) && !s.fenced(s.Graph.ID, req.Owner, now) {
 		return Response{}, task.ErrConflict
@@ -390,6 +401,14 @@ func (s *State) saveGraph(req Request, now time.Time) (Response, error) {
 	}
 	if !newGraphWorkAllowed(old, r, now) || !s.Durable.AllowsNewWork(now) && !newGraphWorkAllowed(old, r, old.Deadline) {
 		return Response{}, task.ErrConflict
+	}
+	for _, m := range r.Members {
+		if m.Workflow.Binding.Pool != nil && (m.RuntimeEnvironmentID != "" || m.SessionID != "") {
+			child, ok := s.Executions[m.ExecutionID]
+			if !ok || child.RuntimeEnvironmentID == "" || child.RuntimeEnvironmentID != m.RuntimeEnvironmentID || child.Workflow.Binding.EnvironmentID != m.RuntimeEnvironmentID || (m.SessionID != "" && child.SessionID != m.SessionID) {
+				return Response{}, task.ErrConflict
+			}
+		}
 	}
 	if err := s.validateArchivedExecutions(old, r); err != nil {
 		return Response{}, err

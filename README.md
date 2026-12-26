@@ -90,8 +90,8 @@ of the exact commits. Your app can [answer questions, pause, resume or cancel](d
 | One live OpenAI agent | [First task on Kubernetes](docs/first-task.md#run-with-a-live-openai-agent) | OpenAI |
 | Two live agents with Git review | [Mixed-provider quickstart](docs/mixed-provider-quickstart.md) | OpenAI and Anthropic |
 
-For the local demo, install [Go](go.mod), a C compiler, Make, Git, Python 3
-and the Temporal CLI. Run `make test-integration` from the repository root.
+For the local demo, install [Go](go.mod), a C compiler, Make, Git, Python 3,
+the Temporal CLI, Java, curl and shasum. Run `make test-integration` from the repository root.
 It simulates agents and workspaces. Look for `PASS` and
 [inspect the saved commits](docs/developer-onboarding.md#run-the-local-demo).
 

@@ -6,14 +6,7 @@ import "context"
 const (
 	Hosted     = "Hosted"
 	SelfHosted = "SelfHosted"
-	// DeadlineContract identifies the persisted single-deadline execution contract.
-	DeadlineContract = "task-timeout-git-v2"
 )
-
-// UsesTaskDeadline identifies stored records using the current execution contract.
-func UsesTaskDeadline(contract string) bool {
-	return contract == DeadlineContract || contract == "task-timeout-v1"
-}
 
 // Role is a frozen assignment recipe. Its Profile resolves when work is accepted.
 type Role struct {
@@ -73,8 +66,8 @@ type ProfileCatalog interface {
 	ResolveProfile(context.Context, string, string) (Binding, error)
 }
 
-// IsSelfHosted preserves the original unqualified mode for existing records.
-func IsSelfHosted(binding Binding) bool { return binding.Mode == "" || binding.Mode == SelfHosted }
+// IsSelfHosted reports whether the binding requests dedicated compute.
+func IsSelfHosted(binding Binding) bool { return binding.Mode == SelfHosted }
 
 // Outputs returns the declared named outputs.
 func Outputs(workflow Workflow) map[string]string { return workflow.OutputKinds }

@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
 )
 
@@ -12,7 +11,6 @@ func TestMessageDispatchLedgerRequiresSavedProof(t *testing.T) {
 	t.Parallel()
 	delivery := func(attempted bool, dispatches, proofs int64) workflow.Record {
 		return workflow.Record{
-			Workflow: task.Workflow{ContractVersion: task.DeadlineContract},
 			Deliveries: []workflow.Delivery{{ID: "message", RecipientExecutionID: "worker-execution",
 				Attempted: attempted, Dispatches: dispatches, NotDispatched: proofs}},
 		}
@@ -21,7 +19,7 @@ func TestMessageDispatchLedgerRequiresSavedProof(t *testing.T) {
 	dispatched := delivery(true, 1, 0)
 	proved := delivery(true, 1, 1)
 	retry := delivery(true, 2, 1)
-	legacy := delivery(true, 0, 0)
+	unnumbered := delivery(true, 0, 0)
 	for _, tc := range []struct {
 		name      string
 		from, to  workflow.Record
@@ -32,8 +30,8 @@ func TestMessageDispatchLedgerRequiresSavedProof(t *testing.T) {
 		{name: "retry", from: proved, to: retry, permitted: true},
 		{name: "retry ambiguous", from: dispatched, to: delivery(true, 2, 0)},
 		{name: "unfenced proof", from: fresh, to: proved},
-		{name: "infer proof for legacy attempt", from: legacy, to: proved},
-		{name: "retry legacy attempt", from: legacy, to: dispatched},
+		{name: "infer proof for unnumbered attempt", from: unnumbered, to: proved},
+		{name: "retry unnumbered attempt", from: unnumbered, to: dispatched},
 		{name: "clear proof", from: proved, to: dispatched},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

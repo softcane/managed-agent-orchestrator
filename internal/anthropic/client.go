@@ -179,26 +179,13 @@ func (c *Client) ValidateBinding(binding task.Binding) error {
 	if binding.RuntimeScope == "" {
 		return fmt.Errorf("%w: anthropic binding has no accepted runtime scope", task.ErrInvalid)
 	}
-	// Original single-assignment snapshots predate explicit queue identities.
 	if binding.Mode == task.SelfHosted && binding.QueueScope == "" {
 		return fmt.Errorf("%w: anthropic binding has no accepted queue scope", task.ErrInvalid)
 	}
 	return c.validateConfiguredBinding(binding)
 }
 
-func (c *Client) runtimeScope(environmentID string) string {
-	if c.workspaceID == "" {
-		return c.inferredWorkspaceScope(environmentID, "")
-	}
-	input := fmt.Sprintf("anthropic-runtime-v1 %q %q %q %q", c.baseURL, c.workspaceID, c.account, environmentID)
-	digest := sha256.Sum256([]byte(input))
-	return c.scopeWithRetiredWork(hex.EncodeToString(digest[:]), environmentID)
-}
-
 func (c *Client) bindingScope(binding task.Binding) string {
-	if binding.Mode == "" {
-		return c.runtimeScope(binding.EnvironmentID)
-	}
 	if c.workspaceID == "" {
 		return c.inferredWorkspaceScope(binding.EnvironmentID, binding.Mode)
 	}
@@ -224,9 +211,6 @@ func (c *Client) queueScope(environmentID string) string {
 }
 
 func (c *Client) validateConfiguredBinding(binding task.Binding) error {
-	if binding.BudgetUSDCents != 0 || binding.TimeoutSeconds != 0 {
-		return fmt.Errorf("%w: removed session policy", task.ErrInvalid)
-	}
 	if binding.QueueScope != "" &&
 		(!task.IsSelfHosted(binding) || binding.QueueScope != c.queueScope(binding.EnvironmentID)) {
 		return fmt.Errorf("%w: anthropic queue scope differs from runtime configuration", task.ErrInvalid)

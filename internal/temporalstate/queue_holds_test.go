@@ -3,6 +3,7 @@ package temporalstate
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
@@ -17,6 +18,22 @@ func ownedObservation() task.PollObservation {
 }
 func emptyObservation() task.PollObservation {
 	return task.PollObservation{Received: true, HTTPStatus: 200, Failure: "empty"}
+}
+
+func TestAcknowledgementRequiresOriginalPollEvidence(t *testing.T) {
+	t.Parallel()
+	_, previous := executionClaimFixture(time.Now())
+	previous.State = task.Launching
+	next := previous
+	next.ClaimAcknowledged = true
+	if !preservesClaimEvidence(previous, next) {
+		t.Fatal("original matching claim could not be acknowledged")
+	}
+	previous.ClaimObservation = nil
+	next.ClaimObservation = nil
+	if preservesClaimEvidence(previous, next) {
+		t.Fatal("claim identity and secret alone allowed acknowledgement")
+	}
 }
 
 func TestQueueHoldRequiresOriginalPollEvidence(t *testing.T) {
@@ -55,11 +72,11 @@ func TestQueueHoldRequiresOriginalPollEvidence(t *testing.T) {
 			r.ClaimObservation = &o
 			r.Claim = task.Claim{ID: "other_work", SessionID: r.SessionID}
 		}, true},
-		{"legacy acknowledged owned claim", func(r *task.Record) {
+		{"ack without original observation", func(r *task.Record) {
 			r.ClaimAcknowledged = true
 			r.Claim = task.Claim{ID: "work_old", SessionID: r.SessionID}
 			r.State = task.Closed
-		}, false},
+		}, true},
 		{"ack cannot erase explicit uncertainty", func(r *task.Record) {
 			r.ClaimObservation = &task.PollObservation{Failure: "transport_error"}
 			r.ClaimAcknowledged = true

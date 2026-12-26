@@ -11,7 +11,7 @@ import (
 )
 
 // Addresses are keyed so filenames cannot be tested against guessed plaintext.
-// Ciphertexts retain random nonces and the original wire format. The index and
+// Ciphertexts use random nonces. The index and
 // history object are hard links to the same encrypted bytes.
 func (a *Archive) payloadID(data []byte) string {
 	h := hmac.New(sha256.New, a.contentKey)

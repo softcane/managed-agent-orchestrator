@@ -15,6 +15,8 @@ shared deployment.
 
 ## Try it with simulated providers
 
+The recovery checks use Java, curl and shasum to run the pinned TLA+ checker.
+
 ```sh
 make test-operational
 ```

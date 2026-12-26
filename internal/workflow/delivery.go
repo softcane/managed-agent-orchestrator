@@ -18,10 +18,10 @@ func (e *Engine) replyActions(ctx context.Context, r *Record) error {
 			continue
 		}
 		m, ok := member(*r, a.MemberID)
-		if !ok {
+		if !ok || m.ExecutionID == "" || m.Attempt < 1 {
 			return task.ErrConflict
 		}
-		if a.ExecutionID != "" && a.ExecutionID != m.ExecutionID {
+		if a.ExecutionID != m.ExecutionID {
 			dirty = holdAction(&r.Actions[i], "attempt_replaced") || dirty
 			continue
 		}
@@ -115,7 +115,7 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 			continue
 		}
 		m, ok := member(*r, d.RecipientID)
-		if !ok {
+		if !ok || m.ExecutionID == "" || m.Attempt < 1 {
 			return task.ErrConflict
 		}
 		if d.RecipientExecutionID != "" && d.RecipientExecutionID != m.ExecutionID {
@@ -128,7 +128,7 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 		if m.State == task.Closed {
 			// A caller answer can be saved while an attempt is paused. Native
 			// delivery waits for replacement; no send has happened to hold.
-			if r.ExecutionBackend == "temporal" && !d.Attempted {
+			if !d.Attempted {
 				continue
 			}
 			dirty = holdDelivery(&r.Deliveries[i], "recipient_closed") || dirty
@@ -156,7 +156,7 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 		if d.Held || m.StopRequested || m.State == task.Stopping || m.State == task.Held {
 			continue
 		}
-		child, err := e.executions.Get(ctx, r.Namespace, memberExecutionID(m))
+		child, err := e.executions.Get(ctx, r.Namespace, m.ExecutionID)
 		if err != nil {
 			return err
 		}
@@ -179,9 +179,7 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 
 		r.Deliveries[i].Attempted = true
 		r.Deliveries[i].RecipientExecutionID = m.ExecutionID
-		if task.UsesTaskDeadline(r.Workflow.ContractVersion) {
-			r.Deliveries[i].Dispatches++
-		}
+		r.Deliveries[i].Dispatches++
 		if err := e.save(ctx, r); err != nil {
 			return err
 		}
@@ -201,7 +199,7 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 			if err := e.confirmDeliveryAccepted(ctx, r, d); err != nil {
 				return err
 			}
-		} else if errors.Is(err, task.ErrNotDispatched) && task.UsesTaskDeadline(r.Workflow.ContractVersion) {
+		} else if errors.Is(err, task.ErrNotDispatched) {
 			// A failed proof save leaves the already committed intent ambiguous.
 			r.Deliveries[i].NotDispatched++
 			if err := e.save(ctx, r); err != nil {

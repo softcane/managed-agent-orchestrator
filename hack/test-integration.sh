@@ -5,6 +5,10 @@ umask 077
 cd "$(dirname "$0")/.."
 command -v temporal >/dev/null
 command -v git >/dev/null
+if [[ -z "${TLA_JAR:-}" ]]; then
+  TLA_JAR=$(make -s --no-print-directory tlc-path)
+  export TLA_JAR
+fi
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/mao-temporal.XXXXXX")"
 evidence="${TEMPORAL_EVIDENCE_DIR:-$scratch/evidence}"
 mkdir -p "$evidence"

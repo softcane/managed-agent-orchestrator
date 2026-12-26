@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	resultTool         = "workflow_result"
 	sessionsPath       = "/v1/sessions"
 	taskMetadata       = "managed_orchestrator_task_id"
 	namespaceMetadata  = "managed_orchestrator_namespace"
@@ -28,18 +27,6 @@ type agentResource struct {
 	ArchivedAt string            `json:"archived_at"`
 	Tools      []json.RawMessage `json:"tools"`
 	System     json.RawMessage   `json:"system"`
-}
-
-type agentTool struct {
-	Type        string `json:"type"`
-	Name        string `json:"name"`
-	InputSchema struct {
-		Type       string   `json:"type"`
-		Required   []string `json:"required"`
-		Properties map[string]struct {
-			Type string `json:"type"`
-		} `json:"properties"`
-	} `json:"input_schema"`
 }
 
 type environmentResource struct {
@@ -60,11 +47,7 @@ func (c *Client) Verify(ctx context.Context, binding task.Binding) (task.Binding
 	if err != nil {
 		return task.Binding{}, err
 	}
-	if binding.Mode == "" {
-		if !agent.hasResultTool() {
-			return task.Binding{}, fmt.Errorf("%w: anthropic agent must declare workflow_result with required string fields name, kind and content", task.ErrInvalid)
-		}
-	} else if _, err := mergeManagedTools(agent, workflowTools()); err != nil {
+	if _, err := mergeManagedTools(agent, workflowTools()); err != nil {
 		return task.Binding{}, err
 	}
 	var environment environmentResource
@@ -102,30 +85,6 @@ func (c *Client) getAgent(ctx context.Context, binding task.Binding) (agentResou
 		return agentResource{}, fmt.Errorf("%w: anthropic agent is unavailable or does not match the requested version", task.ErrInvalid)
 	}
 	return agent, nil
-}
-
-func (a agentResource) hasResultTool() bool {
-	for _, raw := range a.Tools {
-		var tool agentTool
-		if json.Unmarshal(raw, &tool) != nil || tool.Type != "custom" || tool.Name != resultTool || tool.InputSchema.Type != "object" {
-			continue
-		}
-		required := make(map[string]bool, len(tool.InputSchema.Required))
-		for _, name := range tool.InputSchema.Required {
-			required[name] = true
-		}
-		if len(required) != 3 {
-			continue
-		}
-		valid := true
-		for _, field := range []string{"name", "kind", "content"} {
-			valid = valid && required[field] && tool.InputSchema.Properties[field].Type == "string"
-		}
-		if valid {
-			return true
-		}
-	}
-	return false
 }
 
 type agentReference struct {

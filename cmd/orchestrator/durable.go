@@ -52,7 +52,7 @@ func runDurable(ctx context.Context, opts options, providers providerConfig, get
 	defer c.Close()
 	store := temporalstate.NewClient(c, temporalstate.Config{DataConverter: converter, Namespace: opts.namespace, TaskQueue: workerOptions.TaskQueue, WorkflowName: temporalexec.TaskWorkflowName, Archive: archive,
 		Input: func(state *temporalstate.State) any {
-			return temporalexec.TaskInput{State: state, Namespace: state.Graph.Namespace, TaskID: state.Graph.ID, ContractVersion: state.Graph.Workflow.ContractVersion, InspectionRetention: state.Graph.Workflow.InspectionRetention, ActivityQueue: workerOptions.ActivityQueue, PollInterval: opts.reconcileInterval, RolloverAfter: 200}
+			return temporalexec.TaskInput{State: state, Namespace: state.Graph.Namespace, TaskID: state.Graph.ID, InspectionRetention: state.Graph.Workflow.InspectionRetention, ActivityQueue: workerOptions.ActivityQueue, PollInterval: opts.reconcileInterval, RolloverAfter: 200}
 		}})
 	runtime, err := providers.registryWithHistory(getenv, store)
 	if err != nil {

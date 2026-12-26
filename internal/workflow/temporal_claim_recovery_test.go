@@ -20,9 +20,9 @@ type claimRecoveryRuntime struct {
 }
 
 func (*claimRecoveryRuntime) ValidateBinding(task.Binding) error { return nil }
-func (r *claimRecoveryRuntime) Claim(context.Context, task.Binding) (task.Claim, bool, error) {
+func (r *claimRecoveryRuntime) ObserveClaim(context.Context, task.Binding) (task.Claim, bool, task.PollObservation, error) {
 	r.polls++
-	return task.Claim{}, false, task.ErrUnknown
+	return task.Claim{}, false, task.PollObservation{}, task.ErrUnknown
 }
 func (r *claimRecoveryRuntime) Acknowledge(context.Context, task.Binding, task.Claim) error {
 	r.acknowledgements++
@@ -97,7 +97,7 @@ func claimRecoveryFixture(t *testing.T, observation *task.PollObservation, reaso
 	t.Helper()
 	r := temporalRecord()
 	m := &r.Members[0]
-	m.Workflow.Binding = task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "owned-environment", TimeoutSeconds: 60}
+	m.Workflow.Binding = task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "owned-environment"}
 	m.Materialized = true
 	m.SessionID = "owned-session"
 	m.State = task.Held

@@ -46,7 +46,7 @@ func TestHeldSendsRequirePositiveReadback(t *testing.T) {
 	t.Parallel()
 	r := causalRecord()
 	r.Actions = []Action{{
-		ID: "pending-action", MemberID: "worker", Held: true, Reason: "reply_evidence_conflict",
+		ID: "pending-action", MemberID: "worker", ExecutionID: executionID("worker", 1), Held: true, Reason: "reply_evidence_conflict",
 		Reply: task.ToolReply{Call: task.ToolCall{ID: "pending-call", Name: "workflow_status"}},
 	}}
 	r.Deliveries = []Delivery{inboundQuestion(false)}
@@ -56,7 +56,7 @@ func TestHeldSendsRequirePositiveReadback(t *testing.T) {
 	runtime := &deliveryRuntime{}
 	e := Engine{
 		Now: time.Now, store: store, runtime: runtime, Authority: allowedAttempt{},
-		executions: fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}},
+		executions: fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}},
 	}
 	check := func() {
 		t.Helper()
@@ -88,7 +88,7 @@ func TestDeliveryWaitsForProviderConnection(t *testing.T) {
 	r.Deliveries = []Delivery{inboundQuestion(false)}
 	store := &fixtureWorkflowStore{saved: r}
 	runtime := &deliveryRuntime{}
-	executions := map[string]task.Record{"worker": {}}
+	executions := map[string]task.Record{executionID("worker", 1): {}}
 	e := Engine{
 		Now: time.Now, store: store, runtime: runtime, Authority: allowedAttempt{},
 		executions: fixtureExecutionStore{records: executions},
@@ -99,7 +99,7 @@ func TestDeliveryWaitsForProviderConnection(t *testing.T) {
 	if runtime.messages != 0 || store.saves != 0 || r.Deliveries[0].Attempted {
 		t.Fatal("session identity alone authorized a message send")
 	}
-	executions["worker"] = task.Record{RuntimeConnected: true}
+	executions[executionID("worker", 1)] = task.Record{RuntimeConnected: true}
 	if err := e.deliver(t.Context(), &r); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestAmbiguousSendsStillRequirePositiveReadback(t *testing.T) {
 	t.Parallel()
 	r := causalRecord()
 	r.Actions = []Action{{
-		ID: "reply", MemberID: "worker",
+		ID: "reply", MemberID: "worker", ExecutionID: executionID("worker", 1),
 		Reply: task.ToolReply{Call: task.ToolCall{ID: "status-call", Name: "workflow_status"}},
 	}}
 	r.Deliveries = []Delivery{inboundQuestion(false)}
@@ -120,7 +120,7 @@ func TestAmbiguousSendsStillRequirePositiveReadback(t *testing.T) {
 	runtime := &deliveryRuntime{submitErr: task.ErrUnknown}
 	e := Engine{
 		Now: time.Now, store: store, runtime: runtime, Authority: allowedAttempt{},
-		executions: fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}},
+		executions: fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}},
 	}
 	scan := func() {
 		t.Helper()
@@ -173,15 +173,15 @@ func TestDeadlineContractDeadlineFencesReplyAndDeliveryAfterIntentCommit(t *test
 			t.Parallel()
 			now := time.Now()
 			r := causalRecord()
-			r.Workflow.ContractVersion = task.DeadlineContract
+
 			r.Deadline = now.Add(time.Second)
-			r.Actions = []Action{{ID: "reply", MemberID: "worker"}}
+			r.Actions = []Action{{ID: "reply", MemberID: "worker", ExecutionID: executionID("worker", 1)}}
 			r.Deliveries = []Delivery{inboundQuestion(false)}
 			runtime := &deliveryRuntime{}
 			store := expiryAfterIntentStore{fixtureWorkflowStore: &fixtureWorkflowStore{saved: r}, expire: func() { now = r.Deadline }}
 			e := Engine{
 				Now: func() time.Time { return now }, store: store, runtime: runtime, Authority: allowedAttempt{},
-				executions: fixtureExecutionStore{records: map[string]task.Record{"worker": {RuntimeConnected: true}}},
+				executions: fixtureExecutionStore{records: map[string]task.Record{executionID("worker", 1): {RuntimeConnected: true}}},
 			}
 			scan := e.replyActions
 			if operation == "delivery" {
@@ -210,9 +210,9 @@ func TestDeadlineContractReplyRetriesOnlyProvenNondispatch(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			r := causalRecord()
-			r.Workflow.ContractVersion = task.DeadlineContract
+
 			r.Deadline = time.Now().Add(time.Hour)
-			r.Actions = []Action{{ID: "reply", MemberID: "worker"}}
+			r.Actions = []Action{{ID: "reply", MemberID: "worker", ExecutionID: executionID("worker", 1)}}
 			store := &fixtureWorkflowStore{saved: r}
 			runtime := &deliveryRuntime{submitErr: test.err}
 			e := Engine{Now: time.Now, store: store, runtime: runtime, Authority: allowedAttempt{}}

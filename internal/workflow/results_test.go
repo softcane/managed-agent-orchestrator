@@ -99,7 +99,7 @@ func TestResultRevisionRespectsRoleClosePolicy(t *testing.T) {
 
 func causalRecord() Record {
 	return Record{
-		ID: "team", Namespace: "research", State: "completed", Deadline: time.Now().Add(time.Hour),
+		ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "completed", Deadline: time.Now().Add(time.Hour),
 		WorkRevision: 1, CompletedRevision: 1, LatestResultID: "final-old",
 		Results: []ResultRef{
 			{ID: "final-old", MemberID: "lead", Role: "coordinator", Outcome: "success"},
@@ -110,12 +110,12 @@ func causalRecord() Record {
 		},
 		Members: []Member{
 			{
-				ID: "lead", Role: "coordinator", SessionID: "lead-session",
+				ID: "lead", Attempt: 1, ExecutionID: executionID("lead", 1), Role: "coordinator", SessionID: "lead-session",
 				ResultID: "final-old", State: task.Running, Outcome: "success",
 				Workflow: task.Workflow{OutputKinds: map[string]string{"output": "text"}},
 			},
 			{
-				ID: "worker", ParentMemberID: "lead", Role: "analyst", WorkKey: "north", SessionID: "worker-session",
+				ID: "worker", Attempt: 1, ExecutionID: executionID("worker", 1), ParentMemberID: "lead", Role: "analyst", WorkKey: "north", SessionID: "worker-session",
 				ResultID: "analysis-old", State: task.Running, Outcome: "success",
 				Workflow: task.Workflow{OutputKinds: map[string]string{"output": "text"}},
 			},
@@ -190,7 +190,7 @@ func TestCoordinatorCanSaveDraftForReviewBeforeCompletingTask(t *testing.T) {
 
 func TestAcceptedFinalResultFreezesEvidenceDuringAcknowledgement(t *testing.T) {
 	r := causalRecord()
-	e := Engine{Now: time.Now}
+	e := Engine{Now: time.Now, Tools: &preparationTools{}}
 	for _, name := range []string{"workflow_result", "workflow_review", "workflow_delegate", "workflow_plan", "workflow_question"} {
 		if _, _, err := e.effect(t.Context(), &r, r.Members[0], "later-action", task.ToolCall{Name: name, Arguments: `{}`}); err == nil {
 			t.Fatalf("task accepted %s after its final result", name)

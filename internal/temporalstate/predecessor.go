@@ -51,7 +51,7 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 	currentMember := false
 	for _, member := range graph.Members {
 		if member.ID == record.WorkItemID {
-			currentMember = member.ExecutionID == record.ID && member.Attempt == record.Attempt && sameWorkflow(member.Workflow, record.Workflow)
+			currentMember = member.ExecutionID == record.ID && member.Attempt == record.Attempt && matchesSelection(member.Workflow, record.Workflow)
 			break
 		}
 	}
@@ -78,7 +78,7 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 			}
 		}
 	}
-	if len(candidates) != 1 || !reflect.DeepEqual(candidates[0].recipe.Binding, record.Workflow.Binding) {
+	if len(candidates) != 1 || !reflect.DeepEqual(candidates[0].recipe.Binding.ForRuntime(record.Workflow.Binding.EnvironmentID), record.Workflow.Binding) {
 		return task.Record{}, false, nil
 	}
 	owner := candidates[0]
@@ -91,13 +91,17 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 	if old.State != task.Closed || old.ExecutionBackend != "temporal" || old.ParentID != record.ParentID ||
 		old.WorkItemID != owner.memberID || old.Attempt != owner.attempt || old.ID == record.ID ||
 		old.SessionID != observation.SessionID || old.Claim.ID != observation.WorkID ||
-		old.Claim.SessionID != observation.SessionID || !sameWorkflow(old.Workflow, owner.recipe) ||
+		old.Claim.SessionID != observation.SessionID || !matchesSelection(owner.recipe, old.Workflow) || !reflect.DeepEqual(old.Workflow.Binding, record.Workflow.Binding) ||
 		nativeRetained != retained || retained && (!old.Workflow.InspectionRetention || old.PurgeRequested) {
 		return task.Record{}, false, nil
 	}
-	settled := task.ReceivedOwnedClaim(old) || (old.ClaimObservation == nil && old.ClaimAcknowledged && old.Claim.ID != "" && old.Claim.SessionID == old.SessionID)
-	if !settled || queueHeld(old) {
+	if !task.ReceivedOwnedClaim(old) {
 		return task.Record{}, false, nil
 	}
 	return old, true, nil
+}
+
+func matchesSelection(recipe, execution task.Workflow) bool {
+	recipe.Binding = recipe.Binding.ForRuntime(execution.Binding.EnvironmentID)
+	return sameWorkflow(recipe, execution)
 }

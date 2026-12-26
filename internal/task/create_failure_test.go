@@ -125,19 +125,19 @@ func TestAmbiguousCreateFailureStillRequiresCleanupIdentity(t *testing.T) {
 		name    string
 		failure SessionCreateFailure
 		err     error
-		legacy  bool
+		restarted  bool
 	}{
 		{name: "transport", failure: SessionCreateFailure{Stage: "dispatch", Category: "transport_error"}},
 		{name: "invalid success", failure: SessionCreateFailure{Stage: "verify_response", HTTPStatus: 200, Category: "ownership_unverified"}},
 		{name: "HTTP timeout", failure: SessionCreateFailure{Stage: "dispatch", HTTPStatus: 408, Category: "request_timeout"}},
 		{name: "server error", failure: SessionCreateFailure{Stage: "dispatch", HTTPStatus: 503, Category: "server_error"}},
 		{name: "untyped error", err: ErrInvalid},
-		{name: "legacy unknown intent", legacy: true},
+		{name: "restart after lost create response", restarted: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := openAICreateRecord()
-			if tt.legacy {
+			if tt.restarted {
 				r.CreateAttempted = true
 				r.State = Held
 				r.Reason = "session_create_outcome_unknown"
@@ -152,7 +152,7 @@ func TestAmbiguousCreateFailureStillRequiresCleanupIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !tt.legacy {
+			if !tt.restarted {
 				advanceCreateFailure(t, engine, r)
 				advanceCreateFailure(t, engine, r)
 			}

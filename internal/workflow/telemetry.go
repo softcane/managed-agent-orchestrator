@@ -86,7 +86,7 @@ func assignmentReason(reason string) string {
 	case "",
 		"deadline_reached", "execution_record_missing", "invalid_saved_state", "runtime_account_changed",
 		"session_observation_unavailable", "session_create_outcome_unknown", "session_create_unconfirmed", "session_create_rejected",
-		"waiting_for_queued_session", "work_claim_evidence_conflict", "work_claim_outcome_unknown",
+		"waiting_for_environment", "waiting_for_queued_session", "work_claim_evidence_conflict", "work_claim_outcome_unknown",
 		"unexpected_queued_session", "work_secret_unavailable", "work_acknowledgement_unknown",
 		"work_acknowledgement_pending", "sandbox_identity_unconfirmed", "sandbox_start_pending", "sandbox_claim_secret_missing",
 		"waiting_for_provider_connection", "sandbox_lost", "sandbox_observation_unavailable",

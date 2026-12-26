@@ -53,7 +53,11 @@ jobs:
           make generate
           git diff --exit-code
           actionlint
+      - name: Check formal models against Go
+        run: make test-formal
       - name: Run the disposable Temporal journey
+        env:
+          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
         run: make test-integration
       - name: Validate chart and release packaging
         run: |
@@ -67,7 +71,21 @@ jobs:
         env:
           MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
         run: make test-operational
-      - name: Install and upgrade the packaged chart in Kind
+      - name: Replay observed recovery traces against TLA+
+        env:
+          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
+          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
+        run: make replay-traces
+      - name: Retain recovery traces
+        if: always() && steps.operational.outcome != 'skipped'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: recovery-traces
+          path: |
+            ${{ runner.temp }}/mao-temporal-evidence/trace-*.json
+            ${{ runner.temp }}/mao-operational-evidence/trace-*.json
+          retention-days: 7
+      - name: Verify a fresh install and upgrade rejection in Kind
         id: chart
         env:
           MAO_CHART_EVIDENCE: ${{ runner.temp }}/mao-chart-evidence
