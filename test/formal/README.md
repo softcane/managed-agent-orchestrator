@@ -25,9 +25,12 @@ and review the new build before updating the pin. For an
 offline run with Go dependencies cached, use an existing copy of the same jar
 with `make test-formal TLA_JAR=/absolute/path/to/tla2tools.jar`.
 
-CI runs this command in the formal models and Temporal recovery job. It uses no provider
-credentials or cluster. The separate `make test-integration` journey uses a
-real disposable Temporal server and simulated providers and compute.
+CI runs the formal checks in the Temporal recovery job without provider
+credentials or a cluster. Locally, `make test-integration` runs the whole
+journey with a real disposable Temporal server and simulated providers and
+compute. To reproduce one CI job, use `hack/test-integration.sh recovery`
+for crash scenarios or `hack/test-integration.sh tasks` for the other tests
+and archive restoration.
 
 ## Run and replay the combined failures
 

@@ -37,7 +37,7 @@ jobs:
       - name: Install linters
         run: hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools" checks
       - run: actionlint
-      - run: shellcheck hack/install-ci-tools.sh hack/ci/*.sh
+      - run: shellcheck hack/install-ci-tools.sh hack/ci/*.sh hack/test-integration.sh hack/test-operational.sh
       - run: golangci-lint fmt --diff ./...
       - run: make generate
       - run: git diff --exit-code
@@ -46,7 +46,11 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   temporal:
-    name: Formal models and Temporal recovery
+    name: Temporal ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [recovery, tasks]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -58,14 +62,15 @@ jobs:
           go-version-file: go.mod
       - name: Install Temporal CLI
         run: hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools" temporal
-      - run: make test-formal
+      - if: matrix.suite == 'recovery'
+        run: make test-formal
       - name: Run the disposable Temporal journey
         id: journey
         env:
           TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
-        run: make test-integration
+        run: hack/test-integration.sh ${{ matrix.suite }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && steps.journey.outcome != 'skipped'
+        if: always() && matrix.suite == 'recovery' && steps.journey.outcome != 'skipped'
         with:
           name: mao-temporal-evidence
           path: ${{ runner.temp }}/mao-temporal-evidence/trace-*.json

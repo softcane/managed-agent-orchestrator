@@ -16,8 +16,10 @@ requests and `main` with read-only repository permissions. Pushes to `main`
 that change only the root README or GIF and PNG files in `docs/assets/`
 skip the repeat run. Pull requests, manual runs and releases keep the full checks.
 
-Five jobs start in parallel. One checks Go, generated files, workflow syntax
-and dependencies. Another runs the formal models and the Temporal journey.
+Six jobs start in parallel. One checks Go, generated files, workflow syntax
+and dependencies. Two more run isolated Temporal servers. The recovery job
+runs formal checks and crash scenarios. The tasks job runs the remaining
+tests, then stops Temporal and verifies archive restoration.
 The Kind job checks packaging, task lifecycle, storage, fresh installation and
 upgrade rejection. Its two clusters share the runner’s Docker build cache.
 Two native jobs build and smoke-test the worker and service images on amd64
@@ -78,7 +80,7 @@ make worker-images test-images
 The recovery checks use Java, curl and shasum. Chart checks need Helm 4 and
 yq v4. Full CI additionally runs pinned actionlint,
 ShellCheck and govulncheck. Run `actionlint` and
-`shellcheck hack/install-ci-tools.sh hack/ci/*.sh` to check the workflows
+`shellcheck hack/install-ci-tools.sh hack/ci/*.sh hack/test-integration.sh hack/test-operational.sh` to check the workflows
 and their scripts locally. On Linux amd64, `hack/install-ci-tools.sh DIR checks`
 installs the pinned linters. The other tool selections are `temporal`, `kind`
 and `helm`. Each download is checked against its pinned SHA-256 digest.
