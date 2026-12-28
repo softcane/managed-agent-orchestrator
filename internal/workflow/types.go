@@ -10,6 +10,7 @@ import (
 
 // Member is an accepted assignment, including its independently frozen Profile.
 type Member struct {
+	Checkpoint           *Checkpoint                `json:"checkpoint,omitempty"`
 	ResourcesRetained    bool                       `json:"resources_retained,omitempty"`
 	UnstartedSuspended   bool                       `json:"unstarted_suspended,omitempty"`
 	WaitingForAnswer     bool                       `json:"waiting_for_answer,omitempty"`
@@ -46,15 +47,19 @@ type Member struct {
 
 // ExecutionRef retains identities after a logical member receives a replacement.
 type ExecutionRef struct {
-	ResourcesRetained bool                       `json:"resources_retained,omitempty"`
-	ID                string                     `json:"id"`
-	Attempt           int64                      `json:"attempt"`
-	SessionID         string                     `json:"session_id,omitempty"`
-	SandboxName       string                     `json:"sandbox_name,omitempty"`
-	RecoveryCause     string                     `json:"recovery_cause,omitempty"`
-	CreateFailure     *task.SessionCreateFailure `json:"create_failure,omitempty"`
-	ClaimObservation  *task.PollObservation      `json:"claim_observation,omitempty"`
-	ClaimPollHistory  []task.PollObservation     `json:"claim_poll_history,omitempty"`
+	Provider             string                     `json:"provider,omitempty"`
+	ProfileName          string                     `json:"profile_name,omitempty"`
+	RuntimeEnvironmentID string                     `json:"runtime_environment_id,omitempty"`
+	Checkpoint           *Checkpoint                `json:"checkpoint,omitempty"`
+	ResourcesRetained    bool                       `json:"resources_retained,omitempty"`
+	ID                   string                     `json:"id"`
+	Attempt              int64                      `json:"attempt"`
+	SessionID            string                     `json:"session_id,omitempty"`
+	SandboxName          string                     `json:"sandbox_name,omitempty"`
+	RecoveryCause        string                     `json:"recovery_cause,omitempty"`
+	CreateFailure        *task.SessionCreateFailure `json:"create_failure,omitempty"`
+	ClaimObservation     *task.PollObservation      `json:"claim_observation,omitempty"`
+	ClaimPollHistory     []task.PollObservation     `json:"claim_poll_history,omitempty"`
 }
 
 // Output preserves original content; the store must never normalize it.

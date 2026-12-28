@@ -55,7 +55,7 @@ func (c *Client) Verify(ctx context.Context, binding task.Binding) (task.Binding
 		return task.Binding{}, err
 	}
 	expectedType := "self_hosted"
-	if binding.Mode == task.Hosted {
+	if binding.Mode == task.ProviderHosted {
 		expectedType = "cloud"
 	}
 	if environment.Type != "environment" || environment.ID != binding.EnvironmentID ||
@@ -64,7 +64,7 @@ func (c *Client) Verify(ctx context.Context, binding task.Binding) (task.Binding
 	}
 	binding.AgentVersion = agent.Version
 	binding.RuntimeScope = c.bindingScope(binding)
-	if task.IsSelfHosted(binding) {
+	if task.UsesSandbox(binding) {
 		binding.QueueScope = c.queueScope(binding.EnvironmentID)
 	}
 	return binding, nil
@@ -305,6 +305,13 @@ func (c *Client) Close(ctx context.Context, req task.CreateRequest, sessionID st
 	case "running", "rescheduling":
 		return c.interrupt(ctx, req, sessionID)
 	case "idle", "terminated":
+		stopped, err := c.noOpenWorkflowRuns(ctx, req, sessionID)
+		if err != nil {
+			return err
+		}
+		if !stopped {
+			return c.interrupt(ctx, req, sessionID)
+		}
 		return c.deleteSession(ctx, req, sessionID)
 	default:
 		return fmt.Errorf("%w: unrecognized anthropic session status", task.ErrUnknown)

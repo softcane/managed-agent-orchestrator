@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 )
@@ -110,7 +112,7 @@ func TestRetiredWorkPolicyIsExactAndFrozenInRuntimeScope(t *testing.T) {
 			if client.queueScope(testEnv) != original.queueScope(testEnv) {
 				t.Fatal("retirement configuration changed exclusive queue identity")
 			}
-			other := task.Binding{EnvironmentID: "env_other", Mode: task.SelfHosted}
+			other := task.Binding{EnvironmentID: "env_other", Mode: task.OrchestratorManaged}
 			if original.bindingScope(other) != client.bindingScope(other) {
 				t.Fatal("retirement configuration changed unrelated environment scope")
 			}
@@ -169,7 +171,7 @@ func TestRetiredWorkConfigurationRejectsInvalidAndDuplicateIdentities(t *testing
 func TestObserveClaimUsesExplicitReclaimDelay(t *testing.T) {
 	t.Parallel()
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != testWorkPath+"/poll" || r.URL.Query().Encode() != "reclaim_older_than_ms=60000" {
+		if r.Method != http.MethodGet || r.URL.Path != testWorkPath+"/poll" || r.URL.Query().Encode() != "reclaim_older_than_ms=3153600000000" {
 			t.Error("poll did not use exact bounded reclaim setting")
 		}
 		_, _ = io.WriteString(w, "null")
@@ -178,5 +180,37 @@ func TestObserveClaimUsesExplicitReclaimDelay(t *testing.T) {
 	client.bindTestScopes(&binding)
 	if _, found, _, err := client.ObserveClaim(t.Context(), binding); err != nil || found {
 		t.Fatalf("empty poll failed: %v", err)
+	}
+}
+
+func TestObserveClaimSkipsPendingButReportsFreshStoppedDelivery(t *testing.T) {
+	t.Parallel()
+	var polls atomic.Int32
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		threshold, err := strconv.ParseInt(r.URL.Query().Get("reclaim_older_than_ms"), 10, 64)
+		if err != nil {
+			t.Error("missing or invalid reclaim threshold")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		// Model an unacknowledged delivery from a year ago ahead of fresh work.
+		if threshold <= (365 * 24 * time.Hour).Milliseconds() {
+			_, _ = io.WriteString(w, strings.ReplaceAll(workJSON("stopped", "", "", ""), testWork, "work_pending"))
+			return
+		}
+		if polls.Add(1) == 1 {
+			_, _ = io.WriteString(w, workJSON("stopped", "", "", ""))
+			return
+		}
+		_, _ = io.WriteString(w, "null")
+	})
+	binding := testBinding()
+	client.bindTestScopes(&binding)
+	claim, found, observation, err := client.ObserveClaim(t.Context(), binding)
+	if !errors.Is(err, task.ErrUnknown) || !found || claim.ID != testWork || observation.State != "stopped" || observation.Failure != "unexpected_state" {
+		t.Fatal("fresh stopped delivery must remain visible and rejected")
+	}
+	if _, found, _, err := client.ObserveClaim(t.Context(), binding); err != nil || found {
+		t.Fatal("pending delivery was reclaimed")
 	}
 }

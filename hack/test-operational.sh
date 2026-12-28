@@ -99,7 +99,7 @@ git clone -q --bare "$scratch/source" "$scratch/repositories/formatter.git"
 git -C "$scratch/repositories/calculator.git" rev-parse HEAD > "$evidence/baseline-commit.txt"
 docker cp "$scratch/repositories" "$cluster-control-plane:/fixture-repositories"
 docker exec "$cluster-control-plane" chown -R 10001:10001 /fixture-repositories
-bash hack/install-controllers.sh "$MAO_OPERATIONAL_CONTEXT" --development-network-policy > "$evidence/controllers-install.log" 2>&1
+bash hack/install-controllers.sh "$MAO_OPERATIONAL_CONTEXT" --agent-sandbox --development-network-policy > "$evidence/controllers-install.log" 2>&1
 
 mkdir "$scratch/image"
 openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 -config "$fixture/TLS.cnf" \
@@ -158,6 +158,7 @@ printf '%s\n' 'The deployed service uses real Temporal.' >> "$evidence/scope.txt
 {
   kn apply -f config/rbac
   kn create serviceaccount managed-agent-orchestrator
+  kn create rolebinding managed-agent-orchestrator-sandbox --role=managed-agent-orchestrator-sandbox --serviceaccount="$MAO_OPERATIONAL_NAMESPACE:managed-agent-orchestrator"
   kn create rolebinding managed-agent-orchestrator --role=managed-agent-orchestrator \
     --serviceaccount="$MAO_OPERATIONAL_NAMESPACE:managed-agent-orchestrator"
 } >> "$evidence/namespace-install.log"
@@ -205,7 +206,7 @@ OPENAI_AGENT_ID=fixture_first OPENAI_WORKER_IMAGE="$MAO_OPERATIONAL_FIXTURE_IMAG
   )' | kn apply -f - >> "$evidence/catalog-install.log"
 kn rollout status deploy/temporal --timeout=180s >> "$evidence/services-install.log"
 
-MAO_DEPLOY_PATCH="$deploy_patch" ./hack/deploy.sh apply "$MAO_OPERATIONAL_CONTEXT" "$MAO_OPERATIONAL_NAMESPACE" v1 "$MAO_OPERATIONAL_IMAGE" standard ReadWriteOnce > "$evidence/deploy-v1.log"
+MAO_DEPLOY_PATCH="$deploy_patch" ./hack/deploy.sh apply --enable-sandbox "$MAO_OPERATIONAL_CONTEXT" "$MAO_OPERATIONAL_NAMESPACE" v1 "$MAO_OPERATIONAL_IMAGE" standard ReadWriteOnce > "$evidence/deploy-v1.log"
 kn rollout status deploy/mao-v1 --timeout=180s >> "$evidence/deploy-v1.log"
 
 go test -count=1 -race -tags=integration ./test/operationaljourney -v 2>&1 | tee "$evidence/journey.log"

@@ -108,7 +108,7 @@ func (f *wireFixture) serveHTTP(w http.ResponseWriter, req *http.Request) {
 
 func fixtureBinding(mode string) task.Binding {
 	binding := task.Binding{Provider: providerName, Account: "fixture-account", AgentID: fixtureAgent, Mode: mode}
-	if mode == task.Hosted {
+	if mode == task.ProviderHosted {
 		binding.EnvironmentID = fixtureTemplate
 		binding.ContainerSize = "small"
 		binding.Review = "auto_review"
@@ -147,7 +147,7 @@ func fixtureRequest(t *testing.T, c *Client, mode string) task.CreateRequest {
 
 func fixtureSessionResponse(req task.CreateRequest, status string) sessionResource {
 	environment := environmentResource{Type: hostedEnvironment, ID: fixtureEnvironment}
-	if req.Workflow.Binding.Mode == task.SelfHosted {
+	if task.NeedsExecutor(req.Workflow.Binding) {
 		environment.Type = selfHostedEnvironment
 		environment.WorkspaceDirectory = req.Workflow.Binding.WorkingDirectory
 		environment.RemoteURL = "wss://relay.example/fixture?token=%2F&encoded=%24"
@@ -167,13 +167,13 @@ func TestVerifyRequiresExplicitComputeMode(t *testing.T) {
 }
 
 func TestHostedAndSelfHostedCreate(t *testing.T) {
-	for _, mode := range []string{task.Hosted, task.SelfHosted} {
+	for _, mode := range []string{task.ProviderHosted, task.OrchestratorManaged} {
 		t.Run(mode, func(t *testing.T) {
 			fixture, client := newFixture(t)
 			req := fixtureRequest(t, client, mode)
 			response := fixtureSessionResponse(req, "idle")
 			fixture.expect(wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()})
-			if mode == task.Hosted {
+			if mode == task.ProviderHosted {
 				fixture.expect(wireStep{
 					method: http.MethodGet, path: "/v1/agents/environments/templates/" + fixtureTemplate,
 					body: map[string]string{"id": fixtureTemplate, "object": "agent.environment.template"},
@@ -200,12 +200,12 @@ func TestHostedAndSelfHostedCreate(t *testing.T) {
 						!strings.Contains(string(payload.Agent.Tools[0]), "web_search") {
 						t.Errorf("saved tool was dropped or workflow tools were not injected")
 					}
-					if mode == task.Hosted && (payload.Environment.TemplateID != fixtureTemplate ||
+					if mode == task.ProviderHosted && (payload.Environment.TemplateID != fixtureTemplate ||
 						payload.Environment.Type != hostedEnvironment || payload.Environment.ContainerSize != "small" ||
 						payload.Review != "auto_review") {
 						t.Errorf("hosted environment/review wire contract differs")
 					}
-					if mode == task.SelfHosted && (payload.Environment.Type != selfHostedEnvironment ||
+					if mode == task.OrchestratorManaged && (payload.Environment.Type != selfHostedEnvironment ||
 						payload.Environment.WorkspaceDirectory != "/fixture" || payload.Environment.TemplateID != "") {
 						t.Errorf("self-hosted environment wire contract differs")
 					}
@@ -221,7 +221,7 @@ func TestHostedAndSelfHostedCreate(t *testing.T) {
 
 func TestTeamInstructionsAreSessionScoped(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	req.Workflow.Role = "reviewer"
 	req.Workflow.OutputKinds = map[string]string{"review": "json"}
 	fixture.expect(
@@ -251,7 +251,7 @@ func TestTeamInstructionsAreSessionScoped(t *testing.T) {
 
 func TestSessionRecoveryAndSavedDrift(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.SelfHosted)
+	req := fixtureRequest(t, client, task.OrchestratorManaged)
 	changed := savedAgent()
 	changed.Instructions = "Changed concurrently"
 	fixture.expect(wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: changed})
@@ -286,7 +286,7 @@ func fixtureRootTurn(status string) turnResource {
 
 func TestRootFunctionAndReceiptReadback(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.SelfHosted)
+	req := fixtureRequest(t, client, task.OrchestratorManaged)
 	call := fixtureCallItem()
 	response := fixtureSessionResponse(req, "requires_action")
 	response.RequiredActions = []itemResource{call}
@@ -356,7 +356,7 @@ func readEvent(t *testing.T, r *http.Request) inputEvent {
 
 func TestKeyedMessageAndVerifiedClose(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	read := wireStep{method: http.MethodGet, path: path, body: fixtureSessionResponse(req, "in_progress")}
 	message := task.Message{ID: "delivery_fixture", Text: "Keep exact byte spacing.  \n"}
@@ -398,16 +398,110 @@ func TestKeyedMessageAndVerifiedClose(t *testing.T) {
 	}
 
 	read.body = fixtureSessionResponse(req, "idle")
-	fixture.expect(read, wireStep{method: http.MethodDelete, path: path},
+	fixture.expect(read,
+		wireStep{method: http.MethodGet, path: path + "/turns", body: page[turnResource]{Data: []turnResource{fixtureRootTurn("cancelled")}}},
+		wireStep{method: http.MethodDelete, path: path},
 		wireStep{method: http.MethodGet, path: path, status: http.StatusNotFound})
 	if err := client.Close(t.Context(), req, fixtureSession); err != nil {
 		t.Fatalf("verified cleanup failed: %v", err)
 	}
 }
 
+func TestCloseVerifiesRootTurnsAndDeletionDespiteIdleSession(t *testing.T) {
+	fixture, client := newFixture(t)
+	req := fixtureRequest(t, client, task.ProviderHosted)
+	path := sessionsPath + "/" + fixtureSession
+	read := wireStep{method: http.MethodGet, path: path, body: fixtureSessionResponse(req, "idle")}
+	turns := func(status string) wireStep {
+		return wireStep{method: http.MethodGet, path: path + "/turns", body: page[turnResource]{Data: []turnResource{fixtureRootTurn(status)}}}
+	}
+
+	fixture.expect(read, turns("in_progress"),
+		wireStep{method: http.MethodPost, path: path + "/events", status: http.StatusAccepted})
+	if err := client.Close(t.Context(), req, fixtureSession); !errors.Is(err, task.ErrUnavailable) {
+		t.Fatalf("active turn was treated as stopped: %v", err)
+	}
+	fixture.expect(read, turns("unknown-status"))
+	if err := client.Close(t.Context(), req, fixtureSession); !errors.Is(err, task.ErrUnknown) {
+		t.Fatalf("unknown turn status was treated as stopped: %v", err)
+	}
+	fixture.expect(read, turns("cancelled"), wireStep{method: http.MethodDelete, path: path}, read)
+	if err := client.Close(t.Context(), req, fixtureSession); !errors.Is(err, task.ErrUnavailable) {
+		t.Fatalf("successful DELETE was treated as confirmed absence: %v", err)
+	}
+}
+
+func TestHostedSessionFailureRequiresOwnedSession(t *testing.T) {
+	t.Parallel()
+	fixture, client := newFixture(t)
+	req := fixtureRequest(t, client, task.ProviderHosted)
+	path := sessionsPath + "/" + fixtureSession
+	foreign := fixtureSessionResponse(req, "failed")
+	foreign.Metadata[taskMetadata] = "another-attempt"
+	fixture.expect(
+		wireStep{method: http.MethodGet, path: path, body: fixtureSessionResponse(req, "idle")},
+		wireStep{method: http.MethodGet, path: path, status: http.StatusNotFound},
+		wireStep{method: http.MethodGet, path: path, body: foreign},
+		wireStep{method: http.MethodGet, path: path, body: fixtureSessionResponse(req, "failed")},
+	)
+	for _, want := range []struct {
+		err    error
+		failed bool
+	}{{}, {err: task.ErrNotFound}, {err: task.ErrUnknown}, {failed: true}} {
+		got, err := client.Observe(t.Context(), req, fixtureSession, task.Claim{})
+		if !errors.Is(err, want.err) || got.Failed != want.failed {
+			t.Fatalf("Observe returned failed=%t err=%v, want %+v", got.Failed, err, want)
+		}
+	}
+}
+
+func TestCustomerManagedUsesNativeExecutorConnection(t *testing.T) {
+	fixture, client := newFixture(t)
+	binding := fixtureBinding(task.CustomerManaged)
+	if _, ok := any(client).(task.QueueRuntime); ok {
+		t.Fatal("OpenAI implements provider queue operations")
+	}
+	if got := client.Capabilities(binding); got != (task.Capabilities{CustomerManaged: true, Cancellation: true, Recovery: true}) {
+		t.Fatalf("unexpected customer-managed capabilities: %+v", got)
+	}
+	fixture.expect(wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()})
+	frozen, err := client.Verify(t.Context(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := fixtureRequest(t, client, task.CustomerManaged)
+	req.Workflow.Binding = frozen
+	response := fixtureSessionResponse(req, "requires_action")
+	response.RequiredActions = []itemResource{{Type: "environment_connection"}}
+	fixture.expect(
+		wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()},
+		wireStep{method: http.MethodPost, path: sessionsPath, body: response, check: func(r *http.Request) {
+			var body sessionRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			want := environmentResource{Type: selfHostedEnvironment, WorkspaceDirectory: binding.WorkingDirectory}
+			if body.Environment != want {
+				t.Errorf("customer-managed executor got the wrong environment request: %+v", body.Environment)
+			}
+		}},
+	)
+	session, err := client.Create(t.Context(), req)
+	if err != nil || session.EnvironmentID != fixtureEnvironment || session.RemoteURL != response.Environment.RemoteURL {
+		t.Fatalf("missing native session connection details: %v", err)
+	}
+	path := sessionsPath + "/" + fixtureSession
+	fixture.expect(wireStep{method: http.MethodGet, path: path, body: response},
+		wireStep{method: http.MethodGet, path: path + "/turns", body: page[turnResource]{Data: []turnResource{}}})
+	observation, err := client.Observe(t.Context(), req, session.ID, task.Claim{})
+	if err != nil || observation.Connected {
+		t.Fatalf("provider session creation was treated as executor handoff: observation=%+v err=%v", observation, err)
+	}
+}
+
 func TestAmbiguousCreateDoesNotRetryOrReturnRawError(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	fixture.expect(
 		wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()},
 		wireStep{method: http.MethodPost, path: sessionsPath, status: http.StatusServiceUnavailable,
@@ -421,7 +515,7 @@ func TestAmbiguousCreateDoesNotRetryOrReturnRawError(t *testing.T) {
 
 func TestSelfHostedNativeExecutionAndWaitingCleanup(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.SelfHosted)
+	req := fixtureRequest(t, client, task.OrchestratorManaged)
 	path := sessionsPath + "/" + fixtureSession
 	response := fixtureSessionResponse(req, "requires_action")
 	response.RequiredActions = []itemResource{{Type: "environment_connection"}}
@@ -450,7 +544,7 @@ func TestSelfHostedNativeExecutionAndWaitingCleanup(t *testing.T) {
 
 func TestHasReplyFallbackRejectsDifferentBody(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	call := fixtureCallItem()
 	reply := task.ToolReply{Call: toolCall(call), Content: "durable reply"}
@@ -471,7 +565,7 @@ func TestHasReplyFallbackRejectsDifferentBody(t *testing.T) {
 
 func TestHasMessageTraversesDescendingPagesToVerifiedMatch(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	delivery := task.Message{ID: "delivery_second_page", Text: "exact delivery"}
 	key := eventKey(fixtureSession, "user-message", delivery.ID)
@@ -514,7 +608,7 @@ func TestHasMessageTraversesDescendingPagesToVerifiedMatch(t *testing.T) {
 
 func TestInferredProjectKeyChangeFailsBeforeProviderRead(t *testing.T) {
 	_, original := newFixture(t)
-	req := fixtureRequest(t, original, task.Hosted)
+	req := fixtureRequest(t, original, task.ProviderHosted)
 	cfg := Config{BaseURL: original.baseURL, Account: original.account, APIKey: "first-fixture-key"}
 	original, err := New(cfg)
 	if err != nil {
@@ -544,7 +638,7 @@ func TestExplicitProjectScopeAllowsKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := fixtureRequest(t, original, task.Hosted)
+	req := fixtureRequest(t, original, task.ProviderHosted)
 	cfg.APIKey = "rotated-fixture-key"
 	rotated, err := New(cfg)
 	if err != nil {
@@ -557,7 +651,7 @@ func TestExplicitProjectScopeAllowsKeyRotation(t *testing.T) {
 
 func TestPendingRootCallBeforeHistoryIsPublished(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	action := fixtureCallItem()
 	action.ID = "" // Required action identifies the call and turn, without an item ID.

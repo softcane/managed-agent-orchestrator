@@ -36,6 +36,8 @@ const (
 )
 
 type options struct {
+	enableSandbox             bool
+	externalWorkerURL         string
 	retainInspectionResources bool
 	temporalAddress           string
 	temporalNamespace         string
@@ -76,6 +78,8 @@ func parseOptions(args []string, output io.Writer) (options, error) {
 		flags.PrintDefaults()
 		flags.SetOutput(io.Discard)
 	}
+	flags.BoolVar(&opts.enableSandbox, "enable-sandbox", false, "enable dedicated Agent Sandbox compute and Git workspaces")
+	flags.StringVar(&opts.externalWorkerURL, "external-worker-url", "", "trusted customer worker endpoint for OpenAI executors")
 	flags.BoolVar(&opts.showVersion, "version", false, "print the binary build version and exit")
 	flags.StringVar(&opts.listen, "listen", "127.0.0.1:8080", "literal IP and port for the HTTP listener")
 	flags.BoolVar(&opts.allowNonLoopback, "allow-non-loopback", false, "allow a non-loopback listener with deployment-managed access control")

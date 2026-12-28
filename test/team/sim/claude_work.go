@@ -2,7 +2,9 @@ package sim
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -40,11 +42,21 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request, environme
 	key := s.environmentKey(environment)
 	auth := r.Header.Get("Authorization")
 	if path == "/poll" && r.Method == http.MethodGet && auth == "Bearer "+key {
+		s.stats.QueuePolls++
+		reclaimMS, err := strconv.ParseInt(r.URL.Query().Get("reclaim_older_than_ms"), 10, 64)
+		if err != nil {
+			reclaimMS = 5000
+		}
+		now := time.Now()
 		for _, session := range s.sessions {
-			if session.resource["environment_id"] != environment || session.Deleted || session.workPolled {
+			if session.resource["environment_id"] != environment || session.workAcknowledged || (session.workState != "queued" && session.workState != "stopped") {
 				continue
 			}
-			session.workPolled, session.workState = true, "queued"
+			// Stopping an item does not remove its outstanding queue delivery.
+			if !session.workPolled.IsZero() && now.Sub(session.workPolled).Milliseconds() < reclaimMS {
+				continue
+			}
+			session.workPolled = now
 			result := session.claudeWorkView()
 			result["secret"] = ClaudeWorkSecret(session.ID)
 			writeJSON(w, result)
@@ -56,7 +68,7 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request, environme
 	if path == "" && r.Method == http.MethodGet && auth == "Bearer "+key {
 		var records = make([]map[string]any, 0)
 		for _, session := range s.sessions {
-			if session.resource["environment_id"] == environment && session.workPolled {
+			if session.resource["environment_id"] == environment && session.workState != "" {
 				records = append(records, session.claudeWorkView())
 			}
 		}
@@ -65,14 +77,18 @@ func (s *Simulator) claudeWork(w http.ResponseWriter, r *http.Request, environme
 	}
 	id, endpoint, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	session := s.session(strings.TrimPrefix(id, "work_"))
-	if session == nil || id != "work_"+session.ID || session.resource["environment_id"] != environment || !session.workPolled {
+	if session == nil || id != "work_"+session.ID || session.resource["environment_id"] != environment || session.workState == "" {
 		http.NotFound(w, r)
 		return
 	}
 	switch {
 	case r.Method == http.MethodGet && endpoint == "" && auth == "Bearer "+ClaudeKey:
 		writeJSON(w, session.claudeWorkView())
-	case r.Method == http.MethodPost && endpoint == "ack" && auth == "Bearer "+key && session.workState == "queued":
+	case r.Method == http.MethodPost && endpoint == "ack" && session.workState == "stopped":
+		s.stats.StoppedAckAttempts++
+		http.NotFound(w, r)
+	case r.Method == http.MethodPost && endpoint == "ack" && auth == "Bearer "+key && !session.workPolled.IsZero() && session.workState == "queued":
+		session.workAcknowledged = true
 		session.workState = "starting"
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && endpoint == "stop" && auth == "Bearer "+key:
@@ -93,10 +109,10 @@ func (s *Session) claudeWorkView() map[string]any {
 		"id": "work_" + s.ID, "type": "work", "environment_id": s.resource["environment_id"],
 		"state": s.workState, "data": map[string]string{"type": "session", "id": s.ID},
 	}
-	if s.workState == "starting" || s.workState == "active" {
+	if s.workAcknowledged {
 		work["acknowledged_at"] = claudeTimestamp
 	}
-	if s.workState == "active" {
+	if s.workHeartbeat {
 		work["latest_heartbeat_at"] = claudeTimestamp
 	}
 	return work
@@ -110,7 +126,7 @@ func (s *Simulator) claudeWorkFixture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := s.session(input.Session)
-	if r.URL.Path == "/fixture/claude-work-status" && session != nil && s.isClaudeWork(session) && session.workPolled {
+	if r.URL.Path == "/fixture/claude-work-status" && session != nil && s.isClaudeWork(session) {
 		writeJSON(w, session.claudeWorkView())
 		return
 	}
@@ -118,6 +134,7 @@ func (s *Simulator) claudeWorkFixture(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
+	session.workHeartbeat = true
 	session.workState = "active"
 	w.WriteHeader(http.StatusNoContent)
 }

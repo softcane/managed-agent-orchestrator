@@ -20,6 +20,8 @@ import (
 
 // Service admits tasks and exposes their immutable saved results.
 type Service struct {
+	DisableSandbox      bool
+	ExternalWorker      task.ExternalWorker
 	InspectionRetention bool
 	Repositories        RepositoryResolver
 	store               Store
@@ -93,13 +95,36 @@ func (s *Service) StartTemporal(ctx context.Context, namespace, key, actor strin
 		return Record{}, false, err
 	}
 	spec.InspectionRetention = s.InspectionRetention
+	// One Profile can occur on several roles and as another role's backup.
+	// Use a single verified snapshot even if the catalog changes mid-admission.
+	profiles := map[string]task.Binding{spec.Binding.ProfileName: spec.Binding}
+	resolve := func(name string) (task.Binding, error) {
+		if b, ok := profiles[name]; ok && name != "" {
+			return b, nil
+		}
+		b, err := s.catalog.ResolveProfile(ctx, namespace, name)
+		if err != nil {
+			return task.Binding{}, err
+		}
+		b, err = s.verifyBinding(ctx, namespace, b, spec.Policy)
+		if err != nil {
+			return task.Binding{}, err
+		}
+		profiles[name] = b
+		return b, nil
+	}
+	spec.Fallback, err = s.freezeFallback(spec.Binding, spec.Fallback, resolve)
+	if err != nil {
+		return Record{}, false, err
+	}
+	spec.Roles = slices.Clone(spec.Roles)
 	bindings := make(map[string]task.Binding, len(spec.Roles))
-	for _, role := range spec.Roles {
-		binding, err := s.catalog.ResolveProfile(ctx, namespace, role.ProfileName)
+	for i, role := range spec.Roles {
+		binding, err := resolve(role.ProfileName)
 		if err != nil {
 			return Record{}, false, err
 		}
-		binding, err = s.verifyBinding(ctx, namespace, binding, spec.Policy)
+		spec.Roles[i].Fallback, err = s.freezeFallback(binding, role.Fallback, resolve)
 		if err != nil {
 			return Record{}, false, err
 		}
@@ -158,7 +183,7 @@ func (s *Service) StartTemporal(ctx context.Context, namespace, key, actor strin
 	if err != nil {
 		return Record{}, false, err
 	}
-	if len(spec.Repositories) > 0 && !task.IsSelfHosted(spec.Binding) {
+	if len(spec.Repositories) > 0 && !task.UsesSandbox(spec.Binding) {
 		return Record{}, false, fmt.Errorf("%w: checked-out repositories require a self-hosted workspace", task.ErrInvalid)
 	}
 
@@ -178,22 +203,43 @@ func (s *Service) StartTemporal(ctx context.Context, namespace, key, actor strin
 
 // verifyBinding applies the same compute and provider checks to every role.
 func (s *Service) verifyBinding(ctx context.Context, namespace string, binding task.Binding, policy *task.Policy) (task.Binding, error) {
-	if task.IsSelfHosted(binding) {
+	if binding.Mode == task.CustomerManaged {
+		if s.ExternalWorker == nil || s.ExternalWorker.Scope() == "" || s.InspectionRetention || binding.Provider != "openai" || binding.Pool != nil {
+			return task.Binding{}, task.ErrInvalid
+		}
+		binding.WorkerScope = s.ExternalWorker.Scope()
+	}
+	if task.UsesSandbox(binding) {
+		if s.DisableSandbox {
+			return task.Binding{}, task.ErrInvalid
+		}
 		freezer, ok := s.catalog.(task.ComputeFreezer)
 		if !ok || policy == nil {
 			return task.Binding{}, task.ErrInvalid
 		}
-		var err error
-		binding, err = freezer.FreezeCompute(ctx, namespace, binding)
-		if err != nil {
-			return task.Binding{}, err
+		if binding.TemplateUID == "" {
+			var err error
+			binding, err = freezer.FreezeCompute(ctx, namespace, binding)
+			if err != nil {
+				return task.Binding{}, err
+			}
 		}
 	}
 	if binding.Pool == nil {
-		return s.runtime.Verify(ctx, binding)
+		verified, err := s.runtime.Verify(ctx, binding)
+		if err != nil {
+			return task.Binding{}, err
+		}
+		if binding.Mode == task.CustomerManaged {
+			cp, ok := s.runtime.(task.CapabilityProvider)
+			if !ok || !cp.Capabilities(verified).CustomerManaged || !cp.Capabilities(verified).Cancellation || cp.Capabilities(verified).Queue || verified.WorkerScope != binding.WorkerScope {
+				return task.Binding{}, task.ErrInvalid
+			}
+		}
+		return verified, nil
 	}
 	entries := binding.Pool.Entries
-	if binding.Provider != "anthropic" || !task.IsSelfHosted(binding) || len(entries) < 2 || len(entries) > 8 || entries[0] != binding.PoolEntry() {
+	if binding.Provider != "anthropic" || !task.UsesSandbox(binding) || len(entries) < 2 || len(entries) > 8 || entries[0] != binding.PoolEntry() {
 		return task.Binding{}, task.ErrInvalid
 	}
 	binding.Pool = nil
@@ -236,7 +282,11 @@ func validateSpec(spec task.Workflow) error {
 }
 
 func coordinatorText(spec task.Workflow, text string) string {
-	roles, _ := json.Marshal(spec.Roles)
+	recipes := slices.Clone(spec.Roles)
+	for i := range recipes {
+		recipes[i].Fallback = nil
+	}
+	roles, _ := json.Marshal(recipes)
 	work, _ := json.Marshal(spec.RequiredWork)
 	return text + "\n\nYou coordinate this declared team. Delegate through workflow_delegate, inspect workflow_status, read exact saved evidence with workflow_read_result, and use workflow_message for peer coordination. Do not rely on provider-internal subagents to fulfill declared work.\nAvailable role recipes: " + string(roles) + "\nRequired work keys and roles: " + string(work) + "\nSave reviewable drafts with workflow_result complete_task:false. To finish, submit workflow_result complete_task:true with declared outputs, exact remote commits and references to saved results. Success requires all required work and accepted assignments to be accounted for."
 }

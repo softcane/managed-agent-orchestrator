@@ -1,7 +1,10 @@
 Orchestrator workers installed in {{ .Release.Namespace }}.
 
 1. Keep mao-config, mao-secrets, Temporal history and artifact storage stable.
-2. Install catalog resources and SandboxTemplates before submitting work.
+2. Install Profiles and WorkflowTemplates before submitting work.
+{{- if .Values.sandbox.enabled }}
+   Install Agent Sandbox and the SandboxTemplates referenced by managed Profiles.
+{{- end }}
 3. Access the API locally:
    kubectl --context YOUR_CONTEXT -n {{ .Release.Namespace }} port-forward svc/mao-http 8080:8080
    curl --fail http://127.0.0.1:8080/readyz

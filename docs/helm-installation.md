@@ -21,8 +21,19 @@ export NAMESPACE=research
 bash hack/install-controllers.sh "$CONTEXT"
 ```
 
-This cluster-admin command installs the pinned Agent Sandbox controller and
-extensions, applies the orchestrator's four catalog CRDs, and waits for readiness.
+This cluster-admin command installs the Profile and WorkflowTemplate CRDs.
+The default hosted installation has no Agent Sandbox dependency. Its
+ServiceAccount can read the two catalog types. For a hosted example,
+see the [research catalog](../config/research/catalog.yaml).
+
+To run OrchestratorManaged assignments or Git checkouts, append
+`--agent-sandbox` to the installer command and set `sandbox.enabled: true`
+in Helm values. This adds the controller and extensions at installation
+and grants the application its separate compute Role when Helm deploys it.
+For CustomerManaged OpenAI execution, configure
+`worker.externalWorkerURL` with the [trusted HTTPS endpoint](external-worker.md).
+It needs no Sandbox privileges.
+
 Downloads are checked against `config/dependencies/controllers.json`. Conflicting
 server-side field ownership is reported; the installer does not force changes.
 Run it once per cluster and review the pinned manifests before applying them.
@@ -52,7 +63,7 @@ Create the task namespace, then provide these **external** objects in it:
 | --- | --- |
 | ConfigMap `mao-config` | `providers.json`, `temporal-address`, `temporal-namespace` |
 | Secret `mao-secrets` | `ORCHESTRATOR_ENCRYPTION_KEY` and the credential environment variables referenced by `providers.json` |
-| Worker credential Secrets | Names and keys referenced by your self-hosted Profiles |
+| Worker credential Secrets | Only the names and keys referenced by OrchestratorManaged Profiles |
 | Repository credential Secrets | Names and keys selected by task requests |
 
 See [provider accounts](running.md#provider-accounts) for the account JSON fields.
@@ -120,8 +131,8 @@ RBAC, the `mao-http` Service, a shared artifact PVC and one Deployment named
 To use an empty pre-provisioned volume, set `storage.existingClaim`; the chart then
 creates no PVC. Backups and reclaim policies remain your responsibility.
 
-Add your catalog resources and SandboxTemplates, using matching provider-worker
-images. The [developer guide](developer-onboarding.md#4-configure-the-catalog)
+Install your Profiles and WorkflowTemplates. For managed Sandboxes, also
+install SandboxTemplates with matching provider-worker images. The [developer guide](developer-onboarding.md#4-configure-the-catalog)
 explains those bindings. The image publication workflow gates provider-worker
 publication separately; build those images yourself if the release does not
 include them. The chart does not embed provider credentials or a default model.

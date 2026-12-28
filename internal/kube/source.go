@@ -1,35 +1,11 @@
 package kube
 
 import (
-	"fmt"
 	"strings"
 
-	catalogv1 "github.com/softcane/managed-agent-orchestrator/api/v1alpha1"
-	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
-
-func resolveSource(spec catalogv1.CatalogSpec, environment bool) (string, error) {
-	provider, ok := providerID(spec.Provider)
-	if !ok {
-		return "", fmt.Errorf("%w: provider", task.ErrInvalid)
-	}
-	source := spec.Source
-	if source.RemovedResourceRef != nil {
-		return "", fmt.Errorf("%w: resourceRef was removed; use a native ID", task.ErrInvalid)
-	}
-	if source.SelfHosted {
-		if source.ID != "" || !environment || provider != openAIProvider {
-			return "", fmt.Errorf("%w: selfHosted is only valid for OpenAI environments without an ID", task.ErrInvalid)
-		}
-		return "", nil
-	}
-	if !validNativeID(source.ID) {
-		return "", fmt.Errorf("%w: native ID", task.ErrInvalid)
-	}
-	return source.ID, nil
-}
 
 // providerID translates catalog enum values to the provider wire identifiers.
 func providerID(value string) (string, bool) {

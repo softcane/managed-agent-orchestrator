@@ -35,7 +35,7 @@ const retirementQuery = "retirement"
 var _ task.CrossTaskRetiredClaimOwner = (*Client)(nil)
 
 func nativeQueueAuthorityDigest(binding task.Binding) string {
-	if binding.Provider != "anthropic" || !task.IsSelfHosted(binding) ||
+	if binding.Provider != "anthropic" || !task.UsesSandbox(binding) ||
 		binding.Account == "" || binding.EnvironmentID == "" ||
 		!validSHA256(binding.RuntimeScope) || !validSHA256(binding.QueueScope) {
 		return ""
@@ -67,7 +67,7 @@ func queueRetirement(r task.Record) *QueueRetirement {
 		r.SessionID == "" || r.Claim.SessionID != r.SessionID || queueHeld(r) {
 		return nil
 	}
-	if !task.ReceivedOwnedClaim(r) {
+	if !task.ReceivedOwnedClaim(r) && !cleanupRetirementEligible(r) {
 		return nil
 	}
 	authority := nativeQueueAuthorityDigest(r.Workflow.Binding)

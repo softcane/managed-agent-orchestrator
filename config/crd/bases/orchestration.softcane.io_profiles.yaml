@@ -37,46 +37,46 @@ spec:
           metadata:
             type: object
           spec:
-            description: ProfileSpec pairs catalog resources with a provider account
-              and compute settings.
+            description: ProfileSpec selects existing provider resources, a deployment
+              account, and compute settings.
             properties:
               account:
                 description: Account names a provider account configured in the orchestrator
                   deployment.
                 maxLength: 128
-                pattern: ^\S+$
+                pattern: ^[A-Za-z0-9._-]+$
                 type: string
-              agentRef:
-                description: AgentRef selects the provider agent in this namespace.
-                properties:
-                  name:
-                    description: Name is the name of the referenced object in this
-                      object's namespace.
-                    maxLength: 253
-                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                    type: string
-                required:
-                - name
-                type: object
+              agentID:
+                description: AgentID identifies an existing agent in the configured
+                  provider account.
+                maxLength: 256
+                pattern: ^[^\x00-\x20\x7f]+$
+                type: string
               containerSize:
-                description: ContainerSize selects the provider's self-hosted container
-                  size.
+                description: ContainerSize selects the provider's container size.
                 enum:
                 - Small
                 - Medium
                 - Large
                 type: string
+              environmentID:
+                description: |-
+                  EnvironmentID identifies the OpenAI hosted environment template or the
+                  Anthropic environment. OpenAI managed sessions obtain this ID at creation.
+                maxLength: 256
+                pattern: ^[^\x00-\x20\x7f]+$
+                type: string
               environmentPool:
                 description: |-
-                  EnvironmentPool lists additional self-hosted Anthropic environments in
-                  preference order. The primary environmentRef is tried first.
+                  EnvironmentPool lists standby Anthropic queues in preference order for
+                  OrchestratorManaged compute. The primary environmentID is tried first.
                 items:
                   description: PoolEnvironment pairs a standby environment with its
                     own connector credential.
                   properties:
                     credentialRef:
                       description: CredentialRef selects the corresponding environment
-                        key in this namespace.
+                        key in the Profile's namespace.
                       properties:
                         key:
                           description: Key selects one entry in the Secret.
@@ -92,47 +92,34 @@ spec:
                       - key
                       - name
                       type: object
-                    environmentRef:
-                      description: EnvironmentRef names an Anthropic Environment in
-                        this namespace.
-                      properties:
-                        name:
-                          description: Name is the name of the referenced object in
-                            this object's namespace.
-                          maxLength: 253
-                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                          type: string
-                      required:
-                      - name
-                      type: object
+                    environmentID:
+                      description: EnvironmentID identifies an Anthropic queue in
+                        the configured provider account.
+                      maxLength: 256
+                      pattern: ^[^\x00-\x20\x7f]+$
+                      type: string
                   required:
                   - credentialRef
-                  - environmentRef
+                  - environmentID
                   type: object
                 maxItems: 7
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: atomic
-              environmentRef:
-                description: EnvironmentRef selects the provider environment in this
-                  namespace.
-                properties:
-                  name:
-                    description: Name is the name of the referenced object in this
-                      object's namespace.
-                    maxLength: 253
-                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                    type: string
-                required:
-                - name
-                type: object
               mode:
-                default: SelfHosted
-                description: Mode selects hosted sessions or dedicated self-hosted
-                  compute.
+                description: Mode selects whether the provider, orchestrator, or customer
+                  manages compute.
                 enum:
-                - Hosted
-                - SelfHosted
+                - ProviderHosted
+                - OrchestratorManaged
+                - CustomerManaged
+                type: string
+              provider:
+                description: Provider identifies the native API that owns the configured
+                  resources.
+                enum:
+                - Anthropic
+                - OpenAI
                 type: string
               review:
                 description: Review selects the provider's review behavior for submitted
@@ -142,7 +129,8 @@ spec:
                 - AutoReview
                 type: string
               sandbox:
-                description: Sandbox configures dedicated compute when mode is SelfHosted.
+                description: Sandbox configures dedicated compute for OrchestratorManaged
+                  mode.
                 properties:
                   containerName:
                     description: ContainerName identifies the connector container
@@ -207,16 +195,41 @@ spec:
                 type: integer
             required:
             - account
-            - agentRef
-            - environmentRef
+            - agentID
+            - mode
+            - provider
             type: object
             x-kubernetes-validations:
-            - message: a pool requires self-hosted mode and distinct standby environments
-              rule: '!has(self.environmentPool) || ((!has(self.mode) || self.mode
-                == ''SelfHosted'') && self.environmentPool.all(e, e.environmentRef.name
-                != self.environmentRef.name))'
-            - message: SelfHosted requires sandbox and Hosted forbids it
-              rule: (!has(self.mode) || self.mode == 'SelfHosted') == has(self.sandbox)
+            - message: sandbox is required for OrchestratorManaged and forbidden for
+                other modes
+              rule: (self.mode == 'OrchestratorManaged') == has(self.sandbox)
+            - message: containerSize requires ProviderHosted OpenAI
+              rule: '!has(self.containerSize) || (self.provider == ''OpenAI'' && self.mode
+                == ''ProviderHosted'')'
+            - message: AutoReview requires OpenAI
+              rule: '!has(self.review) || self.review == ''None'' || self.provider
+                == ''OpenAI'''
+            - message: CustomerManaged requires OpenAI
+              rule: self.mode != 'CustomerManaged' || self.provider == 'OpenAI'
+            - message: environmentID is required for Anthropic and ProviderHosted,
+                and forbidden for other OpenAI modes
+              rule: has(self.environmentID) == (self.provider == 'Anthropic' || self.mode
+                == 'ProviderHosted')
+            - message: environmentPool requires OrchestratorManaged Anthropic
+              rule: '!has(self.environmentPool) || (self.provider == ''Anthropic''
+                && self.mode == ''OrchestratorManaged'')'
+            - message: environmentPool must contain distinct native standby IDs different
+                from environmentID
+              rule: '!has(self.environmentPool) || self.environmentPool.all(e, e.environmentID
+                != self.environmentID && self.environmentPool.filter(other, other.environmentID
+                == e.environmentID).size() == 1)'
+            - message: environmentPool must contain distinct credential references
+                different from sandbox.credentialRef
+              rule: '!has(self.environmentPool) || !has(self.sandbox) || self.environmentPool.all(e,
+                (e.credentialRef.name != self.sandbox.credentialRef.name || e.credentialRef.key
+                != self.sandbox.credentialRef.key) && self.environmentPool.filter(other,
+                other.credentialRef.name == e.credentialRef.name && other.credentialRef.key
+                == e.credentialRef.key).size() == 1)'
             - message: Profile timeoutSeconds and spendControl were removed
               rule: '!has(self.timeoutSeconds) && !has(self.spendControl)'
         required:

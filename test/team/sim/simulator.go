@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // OpenAIKey authenticates the fixture's primary OpenAI account.
@@ -39,12 +40,15 @@ type Session struct {
 	Messages []string          `json:"messages"`
 	Metadata map[string]string `json:"metadata"`
 
-	resource   map[string]any
-	calls      []Call
-	items      []map[string]any
-	turns      map[string]bool
-	workState  string
-	workPolled bool
+	resource         map[string]any
+	calls            []Call
+	items            []map[string]any
+	turns            map[string]string
+	activeRun        string
+	workState        string
+	workPolled       time.Time
+	workAcknowledged bool
+	workHeartbeat    bool
 }
 
 // Faults drops selected HTTP responses once.
@@ -56,11 +60,16 @@ type Faults struct {
 
 // Stats counts native mutations and peak open sessions.
 type Stats struct {
-	Creates int `json:"creates"`
-	Deletes int `json:"deletes"`
-	Replies int `json:"replies"`
-	Sends   int `json:"sends"`
-	Peak    int `json:"peak"`
+	Creates            int `json:"creates"`
+	Deletes            int `json:"deletes"`
+	Replies            int `json:"replies"`
+	Sends              int `json:"sends"`
+	Peak               int `json:"peak"`
+	Cancels            int `json:"cancels"`
+	Interrupts         int `json:"interrupts"`
+	StoppedAckAttempts int `json:"stopped_ack_attempts"`
+	QueuePolls         int `json:"queue_polls"`
+	ReusableDeletes    int `json:"reusable_deletes"`
 }
 
 // Simulator serves loopback provider and fixture controls.
@@ -108,6 +117,8 @@ func (s *Simulator) fixture(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.sessions)
 	case "GET /fixture/stats":
 		writeJSON(w, s.stats)
+	case "POST /fixture/native-activity":
+		s.nativeActivity(w, r)
 	case "POST /fixture/claude-connected", "POST /fixture/claude-work-status":
 		s.claudeWorkFixture(w, r)
 	case "POST /fixture/faults":
@@ -128,7 +139,7 @@ func (s *Simulator) fixture(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session.calls = append(session.calls, command.Call)
-		session.turns[callTurn(command.Call.ID)] = true
+		session.turns[callTurn(command.Call.ID)] = "completed"
 		session.items = append(session.items, session.nativeCall(command.Call))
 	default:
 		http.NotFound(w, r)
@@ -144,6 +155,55 @@ func (s *Simulator) session(id string) *Session {
 	return nil
 }
 
+func (s *Simulator) nativeActivity(w http.ResponseWriter, r *http.Request) {
+	var command struct {
+		Session       string `json:"session"`
+		EnvironmentID string `json:"environment_id"`
+		State         string `json:"state"`
+	}
+	if !readJSON(w, r, &command) {
+		return
+	}
+	session := s.session(command.Session)
+	if session == nil || session.Deleted {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	switch command.State {
+	case "active":
+		environment := session.resource["environment_id"]
+		if session.Provider == "openai" {
+			resource, _ := session.resource["environment"].(map[string]any)
+			environment = resource["id"]
+		}
+		if command.EnvironmentID == "" || command.EnvironmentID != environment || session.resource["status"] != "idle" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if session.Provider == "openai" {
+			session.turns[executionTurn] = "in_progress"
+			session.resource["status"] = "in_progress"
+		} else {
+			session.activeRun = "run_" + nextItem(session)
+			session.workflowRunEvent("workflow_run.created")
+			session.claudeStatus("running")
+		}
+	case "failed":
+		if session.Provider == "openai" {
+			if session.turns[executionTurn] == "in_progress" {
+				session.turns[executionTurn] = "failed"
+			}
+			session.resource["status"] = "failed"
+		} else {
+			session.claudeStatus("terminated")
+		}
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Simulator) create(w http.ResponseWriter, provider, agent, input string,
 	metadata map[string]string, resource map[string]any,
 ) {
@@ -152,13 +212,18 @@ func (s *Simulator) create(w http.ResponseWriter, provider, agent, input string,
 	session := &Session{
 		ID: id, Provider: provider, Agent: agent, Input: input,
 		Replies: make(map[string]Reply), Metadata: metadata,
-		resource: resource, items: []map[string]any{}, turns: map[string]bool{},
+		resource: resource, items: []map[string]any{}, turns: map[string]string{},
 	}
 	s.stats.Creates++
 	if s.faults.OmitCreate {
 		s.faults.OmitCreate = false
 		dropResponse(w)
 		return
+	}
+	// Self-hosted work is visible immediately, even before a worker polls.
+	// Deleting the session alone does not stop its queued item.
+	if s.isClaudeWork(session) {
+		session.workState = "queued"
 	}
 	s.sessions = append(s.sessions, session)
 	s.stats.Peak = max(s.stats.Peak, len(s.sessions)-s.stats.Deletes)

@@ -44,7 +44,7 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 		record.State == task.Closed || retained && !record.Workflow.InspectionRetention || !record.ClaimAttempted || record.Claim != (task.Claim{}) ||
 		record.ExecutionBackend != "temporal" || record.ParentID == "" || record.WorkItemID == "" ||
 		observation.SessionID == record.SessionID || observation.EnvironmentID != record.Workflow.Binding.EnvironmentID ||
-		record.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(record.Workflow.Binding) {
+		record.Workflow.Binding.Provider != "anthropic" || !task.UsesSandbox(record.Workflow.Binding) {
 		return task.Record{}, false, nil
 	}
 	graph := s.Graph
@@ -74,7 +74,16 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 		}
 		for _, prior := range member.PriorExecutions {
 			if prior.SessionID == observation.SessionID {
-				candidates = append(candidates, candidate{memberID: member.ID, executionID: prior.ID, attempt: prior.Attempt, recipe: member.Workflow})
+				recipe := member.Workflow
+				if member.Checkpoint != nil && prior.Checkpoint == nil {
+					// Cross-provider replacement changed the active binding. Reconstruct
+					// the original one from the immutable admission snapshot.
+					recipe.Binding = graph.Workflow.Binding
+					if member.Role != "coordinator" {
+						recipe.Binding = graph.FrozenBindings[member.Role]
+					}
+				}
+				candidates = append(candidates, candidate{memberID: member.ID, executionID: prior.ID, attempt: prior.Attempt, recipe: recipe})
 			}
 		}
 	}
@@ -95,7 +104,7 @@ func (s *State) predecessorClaim(record task.Record, observation task.PollObserv
 		nativeRetained != retained || retained && (!old.Workflow.InspectionRetention || old.PurgeRequested) {
 		return task.Record{}, false, nil
 	}
-	if !task.ReceivedOwnedClaim(old) {
+	if !task.ReceivedOwnedClaim(old) && (disposition != "closed_predecessor" || !cleanupRetirementEligible(old)) {
 		return task.Record{}, false, nil
 	}
 	return old, true, nil

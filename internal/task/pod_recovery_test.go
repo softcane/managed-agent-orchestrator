@@ -25,7 +25,7 @@ func (c *restartingCompute) RestartPod(_ context.Context, record Record, failed 
 
 func TestFailedPodRecoveryPreservesExecutionAndBoundsRestarts(t *testing.T) {
 	record := executionRecord()
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.SandboxUID = "sandbox"
 	record.ComputeAttempted = true
 	record.ClaimAcknowledged = true
@@ -65,7 +65,7 @@ func TestFailedPodRecoveryPreservesExecutionAndBoundsRestarts(t *testing.T) {
 
 func TestFailedEphemeralPodRequestsExistingRecovery(t *testing.T) {
 	record := executionRecord()
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.SandboxUID = "sandbox"
 	store := &testStore{record: record}
 	compute := &observedCompute{observation: SandboxObservation{UID: "sandbox", FailedPod: &FailedPod{Name: "pod", UID: "failed"}}}
@@ -109,7 +109,7 @@ func TestInterruptedToolSettlesBeforeReplacementWithoutBlindRetry(t *testing.T) 
 	for _, lost := range []bool{false, true} {
 		t.Run(fmt.Sprint(lost), func(t *testing.T) {
 			record := executionRecord()
-			record.Workflow.Binding.Mode = SelfHosted
+			record.Workflow.Binding.Mode = OrchestratorManaged
 			record.SandboxUID = "sandbox"
 			record.ComputeAttempted = true
 			record.ClaimAcknowledged = true
@@ -164,7 +164,7 @@ func TestDeletedPodReconcilesLeaseBeforeReplacementCanRun(t *testing.T) {
 	for _, claim := range []string{"pvc", "foreign-pvc"} {
 		t.Run(claim, func(t *testing.T) {
 			record := executionRecord()
-			record.Workflow.Binding.Mode = SelfHosted
+			record.Workflow.Binding.Mode = OrchestratorManaged
 			record.SandboxUID = "sandbox"
 			record.ComputeAttempted = true
 			record.ClaimAcknowledged = true
@@ -203,7 +203,7 @@ func TestDeletedPodReconcilesLeaseBeforeReplacementCanRun(t *testing.T) {
 
 func TestDirectPodDeletionsShareTheRecoveryLimit(t *testing.T) {
 	record := executionRecord()
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.SandboxUID = "sandbox"
 	record.ComputeAttempted = true
 	record.ClaimAcknowledged = true

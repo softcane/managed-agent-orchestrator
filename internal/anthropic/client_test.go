@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -62,7 +63,7 @@ func testClient(t *testing.T, h http.HandlerFunc) *Client {
 }
 
 func testBinding() task.Binding {
-	return task.Binding{Mode: task.SelfHosted, Provider: "anthropic", Account: "local", AgentID: testAgent, EnvironmentID: testEnv}
+	return task.Binding{Mode: task.OrchestratorManaged, Provider: "anthropic", Account: "local", AgentID: testAgent, EnvironmentID: testEnv}
 }
 
 func (c *Client) bindTestScopes(binding *task.Binding) {
@@ -125,6 +126,28 @@ func TestVerifyRequiresExplicitComputeMode(t *testing.T) {
 	binding.Mode = ""
 	if _, err := client.Verify(t.Context(), binding); !errors.Is(err, task.ErrInvalid) {
 		t.Fatalf("missing compute mode error = %v", err)
+	}
+}
+
+func TestCapabilitiesAndCustomerManagedRejection(t *testing.T) {
+	t.Parallel()
+	client := testClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("capability checks or unsupported customer-managed binding reached the provider")
+	})
+	binding := testBinding()
+	if got := client.Capabilities(binding); got != (task.Capabilities{Queue: true, Cancellation: true, Recovery: true}) {
+		t.Fatalf("unexpected orchestrator-managed capabilities: %+v", got)
+	}
+	binding.Mode = task.ProviderHosted
+	if got := client.Capabilities(binding); got != (task.Capabilities{Cancellation: true, Recovery: true}) {
+		t.Fatalf("unexpected hosted capabilities: %+v", got)
+	}
+	binding.Mode = task.CustomerManaged
+	if got := client.Capabilities(binding); got != (task.Capabilities{}) {
+		t.Fatalf("unsupported customer-managed mode exposed capabilities: %+v", got)
+	}
+	if _, err := client.Verify(t.Context(), binding); !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("customer-managed mode was accepted: %v", err)
 	}
 }
 
@@ -240,6 +263,47 @@ func TestCreateAndRecoverLostResponse(t *testing.T) {
 func workJSON(state, acknowledgedAt, latestHeartbeat, secret string) string {
 	return fmt.Sprintf(`{"type":"work","id":%q,"environment_id":%q,"data":{"type":"session","id":%q},"state":%q,"acknowledged_at":%q,"latest_heartbeat_at":%q,"secret":%q}`,
 		testWork, testEnv, testSession, state, acknowledgedAt, latestHeartbeat, secret)
+}
+
+func TestHostedSessionFailureRequiresCurrentEvidence(t *testing.T) {
+	t.Parallel()
+	const budget = `{"type":"session.status_idle","stop_reason":{"type":"budget_reached"}}`
+	const idle = `{"type":"session.status_idle","stop_reason":{"type":"end_turn"}}`
+	for _, tc := range []struct {
+		name   string
+		status string
+		events string
+		failed bool
+	}{
+		{"idle", "idle", idle, false},
+		{"previous budget", "idle", budget + "," + idle, false},
+		{"resumed", "running", budget, false},
+		{"current budget", "idle", idle + "," + budget, true},
+		{"terminated", "terminated", "", true},
+		{"termination event", "running", `{"type":"session.status_terminated"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := testCreate()
+			req.Workflow.Binding.Mode = task.ProviderHosted
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET " + testSessionPath:
+					_, _ = io.WriteString(w, sessionJSON(req, testSession, tc.status))
+				case "GET " + testSessionPath + "/events":
+					_, _ = fmt.Fprintf(w, `{"data":[%s],"next_page":null}`, tc.events)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			})
+			req.Workflow.Binding.RuntimeScope = client.bindingScope(req.Workflow.Binding)
+			got, err := client.Observe(t.Context(), req, testSession, task.Claim{})
+			if err != nil || got.Failed != tc.failed {
+				t.Fatalf("Observe returned failed=%t err=%v, want failed=%t", got.Failed, err, tc.failed)
+			}
+		})
+	}
 }
 
 func TestClaimAcknowledgeObserveAndStop(t *testing.T) {
@@ -366,7 +430,7 @@ func TestClaimWithoutPerWorkCredential(t *testing.T) {
 func TestCloseInterruptsThenConfirmsAbsence(t *testing.T) {
 	t.Parallel()
 	req := testCreate()
-	var interrupted, deleted atomic.Bool
+	var interrupted, ended, deleted atomic.Bool
 	var deletes atomic.Int32
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
@@ -381,7 +445,19 @@ func TestCloseInterruptsThenConfirmsAbsence(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, sessionJSON(req, testSession, state))
 		case "GET " + testSessionPath + "/events":
-			_, _ = io.WriteString(w, `{"data":[]}`)
+			var events []eventResource
+			if slices.Contains(r.URL.Query()["types[]"], "workflow_run.created") {
+				events = append(events, eventResource{Type: "workflow_run.created", ID: "event_created", WorkflowRunID: "run_fixture"})
+				if ended.Load() {
+					events = append(events, eventResource{Type: "workflow_run.status_ended", ID: "event_ended", WorkflowRunID: "run_fixture"})
+				}
+			} else if interrupted.Load() {
+				events = append(events, eventResource{Type: "user.interrupt", ID: "event_interrupt"})
+			}
+			if events == nil {
+				events = []eventResource{}
+			}
+			_ = json.NewEncoder(w).Encode(page[eventResource]{Data: events})
 		case "POST " + testSessionPath + "/events":
 			raw, err := io.ReadAll(r.Body)
 			if err != nil || string(raw) != `{"events":[{"type":"user.interrupt"}]}` {
@@ -405,6 +481,10 @@ func TestCloseInterruptsThenConfirmsAbsence(t *testing.T) {
 	if err := client.Close(t.Context(), req, testSession); !errors.Is(err, task.ErrUnavailable) || deletes.Load() != 0 {
 		t.Fatalf("interrupt in flight got %v, deletes=%d", err, deletes.Load())
 	}
+	if err := client.Close(t.Context(), req, testSession); !errors.Is(err, task.ErrUnavailable) || deletes.Load() != 0 {
+		t.Fatalf("idle session with open run got %v, deletes=%d", err, deletes.Load())
+	}
+	ended.Store(true)
 	for range 2 {
 		if err := client.Close(t.Context(), req, testSession); err != nil {
 			t.Fatalf("close error %v", err)

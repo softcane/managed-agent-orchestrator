@@ -133,6 +133,11 @@ func runHiddenCreate(f *fixture, plans formal.Schedules, index int) {
 			})
 		case "reveal":
 			f.hideCreatedSession.Store(false)
+			// A worker restart can cost a full activity timeout followed by
+			// the hidden-identity polling interval. Wait for durable closure
+			// under the fixture deadline before checking the HTTP projection.
+			workflowID := durable.TemporalWorkflowID(f.namespace, id)
+			must(t, f.temporal.GetWorkflow(f.ctx, workflowID, "").Get(f.ctx, nil))
 			f.until("owned session cleaned up", func() bool {
 				return f.status(id).State == durable.Cancelled && f.commandState(id, "cancel") == durable.Applied
 			})

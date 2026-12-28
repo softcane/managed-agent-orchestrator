@@ -42,7 +42,7 @@ func TestAssignmentTransitionLogsCommittedObservations(t *testing.T) {
 	m.ID = memberID(r.ID, "coordinator")
 	m.ExecutionID = executionID(m.ID, 1)
 	m.Workflow.Binding.Provider = "openai"
-	m.Workflow.Binding.Mode = task.SelfHosted
+	m.Workflow.Binding.Mode = task.OrchestratorManaged
 
 	store := &fixtureWorkflowStore{saved: copyGraph(r)}
 	executions := &temporalExecutionStore{fixtureExecutionStore: fixtureExecutionStore{records: map[string]task.Record{}}}

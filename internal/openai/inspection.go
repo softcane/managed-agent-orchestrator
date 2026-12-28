@@ -58,18 +58,30 @@ func (c *Client) verifyQuiescedSession(ctx context.Context, req task.CreateReque
 	if len(session.RequiredActions) != 0 {
 		return false, nil
 	}
-	turns, err := c.listTurns(c.historyContext(ctx, req, "inspection-verify", session.ID), session.ID)
+	return c.rootTurnsStopped(c.historyContext(ctx, req, "inspection-verify", session.ID), session.ID)
+}
+
+func (c *Client) rootTurnsStopped(ctx context.Context, sessionID string) (bool, error) {
+	turns, err := c.listTurns(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
 	for _, turn := range turns {
-		switch turn.Status {
-		case "completed", "failed", "cancelled":
-		case "queued", "waiting", "in_progress":
-			return false, nil
-		default:
-			return false, fmt.Errorf("%w: unrecognized OpenAI inspection turn status", task.ErrUnknown)
+		active, err := activeTurn(turn)
+		if active || err != nil {
+			return false, err
 		}
 	}
 	return true, nil
+}
+
+func activeTurn(turn turnResource) (bool, error) {
+	switch turn.Status {
+	case "completed", "failed", "cancelled":
+		return false, nil
+	case "queued", "waiting", "in_progress":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: unrecognized OpenAI root turn status", task.ErrUnknown)
+	}
 }

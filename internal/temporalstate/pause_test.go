@@ -17,7 +17,7 @@ func TestPauseExecutionFencesStaleIntentAndPersistsRetentionAtomically(t *testin
 	child.ClaimObservation = nil
 	child.ClaimAttempted = false
 	child.State = task.Running
-	child.Workflow.Binding.Mode = task.SelfHosted
+	child.Workflow.Binding.Mode = task.OrchestratorManaged
 	s.Executions[child.ID] = child
 	s.Graph.Repositories = map[string]task.RepositorySnapshot{"repo": {}}
 	s.Durable.Deadline = now.Add(time.Hour)

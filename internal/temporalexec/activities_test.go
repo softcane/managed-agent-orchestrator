@@ -383,7 +383,7 @@ func TestActivitiesPauseWithoutRepositoryVerificationDoesNotStopCompute(t *testi
 	a, s, g := newActivitiesFixture(t)
 	s.record.DesiredState = durable.Paused
 	g.record.Members[0].Materialized = true
-	g.record.Members[0].Workflow.Binding.Mode = task.SelfHosted
+	g.record.Members[0].Workflow.Binding.Mode = task.OrchestratorManaged
 	g.record.Members[0].Workflow.Repositories = map[string]task.RepositoryCheckout{"app": {BaseCommit: "baseline"}}
 	err := a.Cleanup(t.Context(), MemberInput{Task: TaskInput{Namespace: "ns", TaskID: "task"}, MemberID: "member", ExecutionID: "attempt"})
 	if err == nil {
@@ -397,7 +397,7 @@ func TestPendingGitPauseCanBeSupersededWithoutDestroyingWorkspace(t *testing.T) 
 			a, s, g := newActivitiesFixture(t)
 			d := a.Commands.(*durable.Service)
 			g.record.Members[0].Materialized = true
-			g.record.Members[0].Workflow.Binding.Mode = task.SelfHosted
+			g.record.Members[0].Workflow.Binding.Mode = task.OrchestratorManaged
 			g.record.Members[0].Workflow.Repositories = map[string]task.RepositoryCheckout{"app": {BaseCommit: "baseline"}}
 			a.Preparation = blockedGitPause{}
 			taskInput := TaskInput{Namespace: "ns", TaskID: "task"}
@@ -459,7 +459,7 @@ func TestActivitiesOrdinaryCleanupDoesNotReadWorkspace(t *testing.T) {
 	a, s, g := newActivitiesFixture(t)
 	s.record.DesiredState = durable.Paused
 	g.record.Members[0].Materialized = true
-	g.record.Members[0].Workflow.Binding.Mode = task.SelfHosted
+	g.record.Members[0].Workflow.Binding.Mode = task.OrchestratorManaged
 	preparation := &preparationFixture{}
 	a.Preparation = preparation
 	input := MemberInput{Task: TaskInput{Namespace: "ns", TaskID: "task"}, MemberID: "member", ExecutionID: "attempt"}
@@ -948,7 +948,7 @@ func TestHostedPauseDoesNotRequireRepositoryCheckout(t *testing.T) {
 	a, s, g := newActivitiesFixture(t)
 	s.record.DesiredState = durable.Paused
 	g.record.Members[0].Materialized = true
-	g.record.Members[0].Workflow.Binding.Mode = task.Hosted
+	g.record.Members[0].Workflow.Binding.Mode = task.ProviderHosted
 	input := MemberInput{Task: TaskInput{Namespace: "ns", TaskID: "task"}, MemberID: "member", ExecutionID: "attempt"}
 	if err := a.Cleanup(t.Context(), input); err != nil {
 		t.Fatalf("hosted pause requires a repository checkout: %v", err)
@@ -963,7 +963,7 @@ func TestHostedRecoveryUsesSavedEvidenceWithoutRepositoryCheckout(t *testing.T) 
 	m := &g.record.Members[0]
 	m.Materialized, m.StopRequested, m.RecoveryRequested = true, true, true
 	m.State = task.Closed
-	m.Workflow.Binding.Mode = task.Hosted
+	m.Workflow.Binding.Mode = task.ProviderHosted
 	if err := a.Commands.RegisterWork(t.Context(), "ns", "task", m.ID, m.Role, m.ExecutionID, m.Attempt); err != nil {
 		t.Fatal(err)
 	}

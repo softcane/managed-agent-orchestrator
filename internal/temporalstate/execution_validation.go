@@ -8,18 +8,62 @@ import (
 )
 
 func queueHeld(record task.Record) bool {
-	if record.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(record.Workflow.Binding) {
+	if record.Workflow.Binding.Provider != "anthropic" || !task.UsesSandbox(record.Workflow.Binding) {
 		return false
 	}
 	if !record.ClaimAttempted && record.ClaimObservation == nil {
-		return false
+		return record.State == task.Closed && record.CreateAttempted && !cleanupRetirementEligible(record)
 	}
 	return !task.ReceivedOwnedClaim(record)
+}
+
+// A verified cleanup identity can classify a later stopped response, but
+// never authorizes a poll, acknowledgement, secret or compute launch.
+func cleanupRetirementEligible(r task.Record) bool {
+	return r.ExecutionBackend == "temporal" && r.State == task.Closed && r.CleanupVerified &&
+		!r.ResourcesRetained && (r.PauseStage == "" || r.PauseStage == task.PauseDeleting) &&
+		task.HasUnpolledCleanupClaim(r)
+}
+
+func preservesCleanupIdentity(previous, next task.Record) bool {
+	if next.State == task.Closed && !next.ResourcesRetained && next.CreateAttempted &&
+		!next.ClaimAttempted && next.ClaimObservation == nil && queueHeld(next) {
+		return false
+	}
+	if previous.CleanupVerified {
+		return next.CleanupVerified && previous.Claim == next.Claim && cleanupRetirementEligible(next)
+	}
+	if next.CleanupVerified {
+		// Native verification must follow a separately committed discovery.
+		return (previous.State != task.Closed || previous.ResourcesRetained && previous.PurgeRequested) &&
+			task.HasUnpolledCleanupClaim(previous) &&
+			previous.Claim == next.Claim && cleanupRetirementEligible(next)
+	}
+	if previous.ClaimAttempted {
+		return true
+	}
+	if previous.Claim.ID != "" {
+		return previous.Claim == next.Claim && !next.ClaimAttempted && next.ClaimObservation == nil &&
+			!next.ClaimAcknowledged && !next.ComputeAttempted && next.Worker == (task.WorkerReceipt{})
+	}
+	if next.Claim.ID == "" {
+		return true
+	}
+	// Inspection supplies only the work ID and its previously saved session.
+	if previous.Claim != (task.Claim{}) || previous.State == task.Closed || next.State != previous.State ||
+		previous.SessionID != next.SessionID {
+		return false
+	}
+	previous.Claim = next.Claim
+	return task.HasUnpolledCleanupClaim(previous) && task.HasUnpolledCleanupClaim(next)
 }
 
 // preservesClaimEvidence retains original responses. Only a new definitive
 // empty receipt or a classified terminal receipt can atomically end an intent.
 func preservesClaimEvidence(previous, next task.Record) bool {
+	if !preservesCleanupIdentity(previous, next) {
+		return false
+	}
 	if previous.ClaimAcknowledged && !next.ClaimAcknowledged {
 		return false
 	}
@@ -47,7 +91,8 @@ func preservesClaimEvidence(previous, next task.Record) bool {
 				return false
 			}
 		case observation.ConfirmsRetiredWork():
-			if previous.ClaimObservation == nil || !observation.Retires(*previous.ClaimObservation) ||
+			if task.AlreadyRetiredPoll(previous.ClaimPollHistory, observation) ||
+				previous.ClaimObservation == nil || !observation.Retires(*previous.ClaimObservation) ||
 				previous.StopRequested || next.StopRequested || previous.State == task.Closed || next.State != task.Claiming ||
 				previous.SessionID == "" || observation.SessionID == previous.SessionID ||
 				observation.EnvironmentID != previous.Workflow.Binding.EnvironmentID {
@@ -218,7 +263,7 @@ func preservesPauseStage(previous, next task.Record) bool {
 	if previous.PauseStage == "" && next.PauseStage == "" {
 		return next.PauseRevision == 0
 	}
-	if !next.StopRequested || next.Workflow.InspectionRetention || !task.IsSelfHosted(next.Workflow.Binding) {
+	if !next.StopRequested || next.Workflow.InspectionRetention || !task.UsesSandbox(next.Workflow.Binding) {
 		return false
 	}
 	if previous.PauseStage == "" {

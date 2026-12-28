@@ -28,8 +28,9 @@ confirm its worker is gone. In the second history, reopening the queue now
 lets the delayed request take B's newly queued item. This could delay B.
 It does not show that the old worker ran B's tools.
 
-The adapter sets a 60-second threshold for reclaiming unacknowledged
-**items**. This gives no deadline for a request delayed before processing.
+New polls set a 36,500-day minimum age for reclaiming unacknowledged **items**.
+Fresh queued items can still be delivered. The threshold gives no deadline
+for a request delayed before processing.
 The API's optional worker ID is documented for metrics. A forced stop can
 also mark a work item stopped before a running tool call ends.
 [Anthropic's operations guide](https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes-operations)
@@ -40,7 +41,7 @@ explains the distinction.
 | Evidence | Decision |
 |---|---|
 | The task durably recorded its own original matching poll result. | Use the existing lifecycle. On verified closure with no retained native work, release for that exact owner. |
-| Only cleanup found the item or a previous poll was empty. | Keep the hold. Do not retry the poll, reset the queue workflow or manufacture a receipt. |
+| A current poll intent has no matching reply, even if cleanup found the item or a previous poll was empty. | Keep the hold. Do not retry the poll, reset the queue workflow or manufacture a receipt. |
 | An independent receiver saved the exact reply before it was lost to the orchestrator. | Proposed future path below. The current service has no such receiver. |
 | The original result is permanently unknowable. | Leave this queue quarantined. Keep new admissions available through another native environment. |
 
@@ -49,6 +50,31 @@ explains the distinction.
 requires stronger evidence. Existing retirement receipts support classifying
 a *received* stale item. They cannot reconstruct a response that was never
 recorded. The queue is a Temporal reservation owned by this service.
+
+## Cancellation before a poll
+
+A can cancel after session creation and before sending a poll. Cleanup can
+then discover and persist A’s work ID and matching session, stop the work
+and confirm shutdown. A verified closure with no retained resources can
+supply a retirement receipt for that exact item. If B later receives it
+stopped, the ordinary cross-task checks still require matching queue
+authority, work and session, plus independent terminal readback.
+
+Earlier polls must have returned empty or delivered an item already
+classified as retired. Any outstanding intent blocks this path. After a
+session creation attempt, a missing work identity or a
+historical closure lacking the verification marker keeps the reservation
+and supplies no cleanup receipt.
+
+[Cancellation.tla](Cancellation.tla) checks release and receipt issuance
+separately. The [Go test](../../internal/temporalstate/cancellation_formal_test.go)
+compares 54 visible combinations. TLC also tracks whether a request with
+a missing reply is pending or finished. Ignoring the intent or reusing an
+earlier empty result lets that request take B’s work. Accepting a foreign
+session or skipping shutdown verification violates receipt binding.
+Releasing on closure alone can free an owner with missing work identity. A
+positive witness reaches delivery of A’s stopped item after release. The
+model abstracts the provider checks behind the saved verification marker.
 
 ## Proposed recovery for future polls
 

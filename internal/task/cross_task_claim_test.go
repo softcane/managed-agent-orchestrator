@@ -40,3 +40,30 @@ func TestCrossTaskRetirementStillRequiresNativeReadback(t *testing.T) {
 		t.Fatal("cross-task ownership substituted for native stopped work and absent session evidence")
 	}
 }
+
+func TestRepeatedRetiredDeliveryHoldsWithoutRepolling(t *testing.T) {
+	t.Parallel()
+	r := executionRecord()
+	r.State, r.ClaimAttempted, r.Claim = Claiming, false, Claim{}
+	r.Workflow.Binding.EnvironmentID = "environment"
+	original := retiredResponse()
+	store := &crossTaskClaimStore{testStore: &testStore{record: r}}
+	runtime := &retiredClaimRuntime{verified: true, observedClaimRuntime: &observedClaimRuntime{
+		testRuntime: &testRuntime{}, observation: original, found: true, err: ErrUnknown,
+	}}
+	for range 4 {
+		engine, err := NewEngine(store, runtime, &testCompute{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.AdvanceTemporal(t.Context(), r.Namespace, r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := store.record
+	if got.State != Held || !got.ClaimAttempted || got.ClaimObservation == nil ||
+		*got.ClaimObservation != original || len(got.ClaimPollHistory) != 1 ||
+		runtime.observedPolls != 2 || runtime.verifications != 1 || got.ClaimAcknowledged || got.ComputeAttempted {
+		t.Fatal("duplicate stale response caused a poll loop or granted authority")
+	}
+}

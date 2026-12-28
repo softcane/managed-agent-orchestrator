@@ -7,6 +7,7 @@ import (
 
 	"github.com/softcane/managed-agent-orchestrator/internal/coordination"
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
+	"github.com/softcane/managed-agent-orchestrator/internal/externalworker"
 	"github.com/softcane/managed-agent-orchestrator/internal/httpapi"
 	"github.com/softcane/managed-agent-orchestrator/internal/kube"
 	"github.com/softcane/managed-agent-orchestrator/internal/repository"
@@ -59,32 +60,45 @@ func runDurable(ctx context.Context, opts options, providers providerConfig, get
 		return err
 	}
 	catalog := kube.NewCatalog(kubeClient)
+	catalog.DisableSandbox = !opts.enableSandbox
 	service, err := workflow.NewService(store.Workflows(), catalog, runtime)
 	if err != nil {
 		return errors.New("orchestrator: workflow service initialization failed")
 	}
 	service.InspectionRetention = opts.retainInspectionResources
-	repositories := &repository.Resolver{AllowedHosts: opts.gitAllowedHosts, LocalRoot: opts.repositoryRoot, CAFile: opts.gitCAFile, Credential: kube.RepositoryCredential(kubeClient)}
-	service.Repositories = repositories
+	service.DisableSandbox = !opts.enableSandbox
+	if opts.externalWorkerURL != "" {
+		worker, err := externalworker.New(opts.externalWorkerURL)
+		if err != nil {
+			return errors.New("orchestrator: invalid external worker endpoint")
+		}
+		service.ExternalWorker = worker
+	}
 	records, err := durable.NewService(store.Durable())
 	if err != nil {
 		return errors.New("orchestrator: command service initialization failed")
 	}
-	engine, err := workflow.NewEngine(store.Workflows(), store, runtime, kube.NewCompute(kubeClient))
+	tools := &coordination.Tools{Records: records, Graphs: store.Workflows(), Executions: store}
+	var compute task.Compute
+	if opts.enableSandbox {
+		compute = kube.NewCompute(kubeClient)
+		repositories := &repository.Resolver{AllowedHosts: opts.gitAllowedHosts, LocalRoot: opts.repositoryRoot, CAFile: opts.gitCAFile, Credential: kube.RepositoryCredential(kubeClient)}
+		service.Repositories = repositories
+		tools.Repositories = repositories
+		kubeConfig, err := newKubeConfig(opts.kubeconfig)
+		if err != nil {
+			return err
+		}
+		tools.Workspace, err = kube.NewWorkspace(kubeClient, kubeConfig)
+		if err != nil {
+			return errors.New("orchestrator: workspace service unavailable")
+		}
+	}
+	engine, err := workflow.NewEngine(store.Workflows(), store, runtime, compute)
 	if err != nil {
 		return errors.New("orchestrator: activity service initialization failed")
 	}
-	tools := &coordination.Tools{Records: records, Graphs: store.Workflows(), Executions: store}
-	kubeConfig, err := newKubeConfig(opts.kubeconfig)
-	if err != nil {
-		return err
-	}
-	workspace, err := kube.NewWorkspace(kubeClient, kubeConfig)
-	if err != nil {
-		return errors.New("orchestrator: workspace service unavailable")
-	}
-	tools.Workspace = workspace
-	tools.Repositories = repositories
+	engine.SetExternalWorker(service.ExternalWorker)
 	engine.Logger = logger
 	engine.Tools = tools
 	engine.Authority = records

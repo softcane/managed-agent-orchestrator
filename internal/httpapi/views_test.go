@@ -58,3 +58,26 @@ func TestRepositoryStatusExposesPinnedVersionsWithoutCredentialReferences(t *tes
 		}
 	}
 }
+
+func TestCheckpointShowsAttemptIdentityWithoutProviderSettings(t *testing.T) {
+	t.Parallel()
+	binding := task.Binding{ProfileName: "backup", Provider: "anthropic", Mode: task.ProviderHosted, ProviderConfig: "private-snapshot", WorkerScope: "private-worker"}
+	record := workflow.Record{Members: []workflow.Member{{
+		ID: "member", Attempt: 2, ExecutionID: "second", Text: "private-goal",
+		Workflow:        task.Workflow{Binding: binding, Fallback: &task.Fallback{Binding: binding}},
+		Checkpoint:      &workflow.Checkpoint{FromExecution: "first", Destination: "backup", Assignment: "member", ResultIDs: []string{"draft"}, Unresolved: []string{}},
+		PriorExecutions: []workflow.ExecutionRef{{ID: "first", Attempt: 1, Provider: "openai", ProfileName: "source"}},
+	}}}
+	raw, err := json.Marshal(durableGraphView(record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "private-") {
+		t.Fatal("provider configuration or input reached status")
+	}
+	for _, field := range []string{`"from_execution":"first"`, `"result_ids":["draft"]`, `"provider":"openai"`, `"provider":"anthropic"`, `"destination":"backup"`, `"execution_id":"second"`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatalf("missing public recovery field %s", field)
+		}
+	}
+}

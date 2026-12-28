@@ -1,0 +1,73 @@
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: delegated-openai-to-claude}
+spec:
+  timeout: 15m
+  reviewRequired: false
+  coordinator:
+    profileRef: {name: openai-lead}
+    instructions: >-
+      Save one plan. Generate a random six-letter code. Save one draft with
+      workflow_result and complete_task false. Put only the code and both sales
+      figures in brief. Put the private marker only in source. Delegate once to
+      analyst with work_key analysis, the draft ID as the only dependency and
+      no repositories. Ask for the difference and code without quoting either.
+      Wait for the finding. Read it, check the code and difference, then finish
+      with complete_task true, citing the finding ID in references. Return the
+      code and difference in brief and the word withheld in source.
+    outputKinds: {brief: Text, source: Text}
+  roles:
+    - name: analyst
+      profileRef: {name: openai-lead}
+      instructions: >-
+        Without a recovery checkpoint, call workflow_status once, then end
+        your turn without submitting a result. With a recovery checkpoint,
+        read the draft via workflow_read_result using its exact ID. Calculate
+        Germany minus Sweden. Use workflow_result with complete_task false,
+        citing the draft ID in references and returning the code and numerical
+        difference in finding. Do not fetch any other inputs.
+      outputKinds: {finding: Text}
+      closeAfterResult: true
+      fallback:
+        profileRef: {name: claude-research}
+        maxAttempts: 2
+        allow: [Results]
+        resultNames: [brief]
+  requiredWork: [{key: analysis, role: analyst}]
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: delegated-claude-to-openai}
+spec:
+  timeout: 15m
+  reviewRequired: false
+  coordinator:
+    profileRef: {name: openai-lead}
+    instructions: >-
+      Save one plan. Generate a random six-letter code. Save one draft with
+      workflow_result and complete_task false. Put only the code and both sales
+      figures in brief. Put the private marker only in source. Delegate once to
+      analyst with work_key analysis, the draft ID as the only dependency and
+      no repositories. Ask for the difference and code without quoting either.
+      Wait for the finding. Read it, check the code and difference, then finish
+      with complete_task true, citing the finding ID in references. Return the
+      code and difference in brief and the word withheld in source.
+    outputKinds: {brief: Text, source: Text}
+  roles:
+    - name: analyst
+      profileRef: {name: claude-research}
+      instructions: >-
+        Without a recovery checkpoint, call workflow_status once, then end
+        your turn without submitting a result. With a recovery checkpoint,
+        read the draft via workflow_read_result using its exact ID. Calculate
+        Germany minus Sweden. Use workflow_result with complete_task false,
+        citing the draft ID in references and returning the code and numerical
+        difference in finding. Do not fetch any other inputs.
+      outputKinds: {finding: Text}
+      closeAfterResult: true
+      fallback:
+        profileRef: {name: openai-lead}
+        maxAttempts: 2
+        allow: [Results]
+        resultNames: [brief]
+  requiredWork: [{key: analysis, role: analyst}]

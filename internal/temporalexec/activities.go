@@ -672,6 +672,10 @@ func (a *Activities) resume(ctx context.Context, input TaskInput, d durable.Task
 			return err
 		}
 		if err := a.Graph.ReplaceMember(ctx, input.Namespace, input.TaskID, m.ID, m.ExecutionID, string(continuation)); err != nil {
+			if errors.Is(err, task.ErrUnknown) {
+				blocked = true
+				continue
+			}
 			if errors.Is(err, task.ErrCapacity) {
 				blocked = true
 				if holder, ok := a.Graph.(recoveryHolder); ok {

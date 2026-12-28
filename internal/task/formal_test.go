@@ -47,7 +47,7 @@ func TestFormalSession(t *testing.T) {
 	for row := range rows {
 		for _, provider := range []string{"anthropic", "openai"} {
 			record := executionRecord()
-			record.Workflow.Binding = Binding{Provider: provider, Mode: Hosted}
+			record.Workflow.Binding = Binding{Provider: provider, Mode: ProviderHosted}
 			record.SessionID = ""
 			record.ClaimAttempted = false
 			record.Claim = Claim{}

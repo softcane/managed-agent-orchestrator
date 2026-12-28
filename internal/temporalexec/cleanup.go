@@ -60,7 +60,7 @@ func (a *Activities) Cleanup(ctx context.Context, input MemberInput) error {
 			// A retry of a superseded pause must leave the live member alone.
 			return nil
 		}
-		if suspend && len(m.Workflow.Repositories) > 0 && m.Materialized && task.IsSelfHosted(m.Workflow.Binding) &&
+		if suspend && len(m.Workflow.Repositories) > 0 && m.Materialized && task.UsesSandbox(m.Workflow.Binding) &&
 			!m.RecoveryRequested && !m.Workflow.InspectionRetention {
 			err := a.suspendWorkspace(ctx, d, g, m)
 			if errors.Is(err, task.ErrOrdinaryMemberStop) {

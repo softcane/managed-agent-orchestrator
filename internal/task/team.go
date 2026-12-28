@@ -2,14 +2,16 @@ package task
 
 import "context"
 
-// Hosted and SelfHosted select provider-managed or requested execution compute.
+// The mode identifies the single owner of execution compute.
 const (
-	Hosted     = "Hosted"
-	SelfHosted = "SelfHosted"
+	ProviderHosted      = "ProviderHosted"
+	OrchestratorManaged = "OrchestratorManaged"
+	CustomerManaged     = "CustomerManaged"
 )
 
-// Role is a frozen assignment recipe. Its Profile resolves when work is accepted.
+// Role is a frozen assignment recipe. Its Profile resolves at task admission.
 type Role struct {
+	Fallback         *Fallback         `json:"fallback,omitempty"`
 	Name             string            `json:"name"`
 	ProfileName      string            `json:"profile_name"`
 	Instructions     string            `json:"instructions"`
@@ -66,8 +68,8 @@ type ProfileCatalog interface {
 	ResolveProfile(context.Context, string, string) (Binding, error)
 }
 
-// IsSelfHosted reports whether the binding requests dedicated compute.
-func IsSelfHosted(binding Binding) bool { return binding.Mode == SelfHosted }
+// UsesSandbox reports whether the orchestrator owns the Kubernetes Sandbox.
+func UsesSandbox(binding Binding) bool { return binding.Mode == OrchestratorManaged }
 
 // Outputs returns the declared named outputs.
 func Outputs(workflow Workflow) map[string]string { return workflow.OutputKinds }

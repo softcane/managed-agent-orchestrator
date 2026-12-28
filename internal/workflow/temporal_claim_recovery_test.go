@@ -97,7 +97,7 @@ func claimRecoveryFixture(t *testing.T, observation *task.PollObservation, reaso
 	t.Helper()
 	r := temporalRecord()
 	m := &r.Members[0]
-	m.Workflow.Binding = task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "owned-environment"}
+	m.Workflow.Binding = task.Binding{Provider: "anthropic", Mode: task.OrchestratorManaged, EnvironmentID: "owned-environment"}
 	m.Materialized = true
 	m.SessionID = "owned-session"
 	m.State = task.Held
@@ -326,4 +326,8 @@ func TestSyncMemberCarriesRetiredHistoryAndSubsequentObservationTogether(t *test
 	if member.RecoveryCause != "work_claim_outcome_unknown" {
 		t.Fatal("later diagnostic rewrote immutable first failure cause")
 	}
+}
+
+func (*claimRecoveryRuntime) Capabilities(b task.Binding) task.Capabilities {
+	return task.Capabilities{Queue: b.Provider == "anthropic" && task.UsesSandbox(b), Cancellation: true, Recovery: true}
 }

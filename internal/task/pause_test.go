@@ -24,7 +24,7 @@ func (r *pauseRuntime) Close(ctx context.Context, req CreateRequest, session str
 
 func pauseStore() *testStore {
 	r := executionRecord()
-	r.Workflow.Binding.Mode = SelfHosted
+	r.Workflow.Binding.Mode = OrchestratorManaged
 	r.ComputeAttempted = true
 	r.SandboxUID = "owned"
 	return &testStore{record: r}

@@ -7,6 +7,19 @@ metadata:
   labels:
     {{- include "mao.labels" . | nindent 4 }}
 rules:
+  - apiGroups: ["orchestration.softcane.io"]
+    resources: ["profiles", "workflowtemplates"]
+    verbs: ["get"]
+{{- if .Values.sandbox.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: managed-agent-orchestrator-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get"]
@@ -22,15 +35,29 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
-  - apiGroups: ["orchestration.softcane.io"]
-    resources: ["agents", "environments", "profiles", "workflowtemplates"]
-    verbs: ["get"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "create", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: managed-agent-orchestrator-sandbox
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mao.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: managed-agent-orchestrator-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: managed-agent-orchestrator
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount

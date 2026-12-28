@@ -34,6 +34,11 @@ func (t *Tools) VerifyResult(ctx context.Context, r workflow.Record, m workflow.
 	}
 	var sources []workflow.Result
 	if needSources {
+		// Approval also looks up saved results when no references were supplied.
+		// Reject before validation errors can disclose a match or an omitted alias.
+		if (len(references) > 0 || len(commits) > 0) && !m.AllowsRepositoryEvidence() {
+			return errors.New("saved repository evidence is unavailable to this attempt")
+		}
 		seen := make(map[string]bool, len(references))
 		for _, id := range references {
 			if seen[id] {

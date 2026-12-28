@@ -61,7 +61,10 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 		}
 		if child.RuntimeTerminal && terminalCallsSaved(*r, m, calls, processed) {
 			needsRecovery := memberNeedsContinuation(*r, m) || unconfirmedInbound(*r, m.ID)
-			if m.Role != "coordinator" || needsRecovery {
+			// A terminal coordinator cannot acknowledge its final reply.
+			// Closure retires that reply without claiming it was delivered.
+			final := r.HasCurrentFinalResult() && m.ResultID == r.LatestResultID
+			if m.Role != "coordinator" || needsRecovery || final {
 				index := memberIndex(*r, m.ID)
 				current := &r.Members[index]
 				current.StopRequested = true
@@ -119,11 +122,7 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 				continue
 			}
 
-			current, ok := member(*r, m.ID)
-			if !ok {
-				return task.ErrConflict
-			}
-			content, result, effectErr := e.effect(ctx, r, current, id, call)
+			content, result, effectErr := e.effect(ctx, r, m, id, call)
 			if errors.Is(effectErr, task.ErrUnavailable) || errors.Is(effectErr, context.Canceled) || errors.Is(effectErr, context.DeadlineExceeded) {
 				return effectErr
 			}
@@ -153,6 +152,16 @@ func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error
 }
 
 func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, call task.ToolCall) (string, *Result, error) {
+	// Assignment IDs survive recovery. Authorize the exact execution against
+	// its frozen grants, even for tools that only query the graph.
+	index, err := currentMember(*r, m.ID, m.ExecutionID)
+	if err != nil {
+		return "", nil, err
+	}
+	m = r.Members[index]
+	if !m.permitsTool(call) {
+		return "", nil, errDataDenied
+	}
 	if r.HasCurrentFinalResult() {
 		switch call.Name {
 		case "workflow_result", "workflow_review", "workflow_delegate", "workflow_plan", "workflow_question":
@@ -197,7 +206,7 @@ func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, cal
 		if err != nil {
 			return "", nil, errors.New("result is not available in this task")
 		}
-		return encode(result), nil, nil
+		return m.resultView(result)
 	case "workflow_status":
 		var input struct {
 			Offset int `json:"offset"`
@@ -213,6 +222,11 @@ func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, cal
 		var input resultInput
 		if err := decode(call.Arguments, &input); err != nil {
 			return "", nil, err
+		}
+		// Verification resolves references and validates application message IDs.
+		// Reject denied IDs before either lookup can reveal their existence.
+		if len(input.References) > 0 && !m.Allows("Results") || len(input.RespondingTo) > 0 && !m.Allows("Messages") {
+			return "", nil, errDataDenied
 		}
 		if input.CompleteTask == nil || *input.CompleteTask && m.Role != "coordinator" {
 			return "", nil, errors.New("set complete_task explicitly; only the coordinator may set it true")
@@ -281,7 +295,7 @@ func (e *Engine) delegate(r *Record, sender Member, id, args string) (string, *R
 	if err != nil {
 		return "", nil, err
 	}
-	if len(checkouts) > 0 && !task.IsSelfHosted(binding) {
+	if len(checkouts) > 0 && !task.UsesSandbox(binding) {
 		return "", nil, errors.New("repository checkout requires a self-hosted binding")
 	}
 	if r.WorkBoard != nil {
@@ -289,7 +303,7 @@ func (e *Engine) delegate(r *Record, sender Member, id, args string) (string, *R
 			instructions += "\nThe Git workboard is repos/" + r.WorkBoard.Repository + "/" + r.WorkBoard.Path + ". Commit workboard updates with your assignment changes."
 		}
 	}
-	spec := task.Workflow{Repositories: checkouts, InspectionRetention: r.Workflow.InspectionRetention, Timeout: r.Workflow.Timeout, Name: r.Workflow.Name, UID: r.Workflow.UID, Generation: r.Workflow.Generation, Role: role.Name, Binding: binding, Instructions: instructions, OutputKinds: role.OutputKinds, CloseAfterResult: role.CloseAfterResult}
+	spec := task.Workflow{Fallback: role.Fallback, Repositories: checkouts, InspectionRetention: r.Workflow.InspectionRetention, Timeout: r.Workflow.Timeout, Name: r.Workflow.Name, UID: r.Workflow.UID, Generation: r.Workflow.Generation, Role: role.Name, Binding: binding, Instructions: instructions, OutputKinds: role.OutputKinds, CloseAfterResult: role.CloseAfterResult}
 	assigned := Member{ID: member, ParentMemberID: sender.ID, Role: role.Name, WorkKey: input.WorkKey, Text: text, Workflow: spec, Dependencies: input.Dependencies, Depth: sender.Depth + 1, CreatedAt: e.Now().UTC(), State: task.Accepted}
 	assigned.Attempt = 1
 	assigned.ExecutionID = executionID(assigned.ID, assigned.Attempt)
@@ -315,6 +329,9 @@ func (e *Engine) message(r *Record, sender Member, id, args string) (string, *Re
 	i := memberIndex(*r, input.MemberID)
 	if i < 0 || r.Members[i].State == task.Closed || r.Members[i].StopRequested {
 		return "", nil, errors.New("recipient is not an available member of this task")
+	}
+	if !r.Members[i].Allows("Messages") {
+		return "", nil, errDataDenied
 	}
 	if r.Members[i].Workflow.CloseAfterResult && r.Members[i].ResultID != "" {
 		return "", nil, errors.New("recipient has committed its one-shot terminal result")
@@ -457,10 +474,14 @@ func statusPage(r Record, recipientID string, offset int) string {
 		Received         bool   `json:"received"`
 		Responded        bool   `json:"responded"`
 	}
+	recipient, found := member(r, recipientID)
+	if !found {
+		return encode(map[string]string{"error": errDataDenied.Error()})
+	}
 	inbox := make([]inboxEntry, 0)
 	pending := 0
 	for _, d := range r.Deliveries {
-		if d.RecipientID != recipientID || d.SupersededBy != "" {
+		if d.RecipientID != recipientID || d.SupersededBy != "" || !recipient.permitsDelivery(d) {
 			continue
 		}
 		received := DeliveryReceived(r, d)
@@ -469,20 +490,30 @@ func statusPage(r Record, recipientID string, offset int) string {
 			inbox = append(inbox, inboxEntry{MessageID: d.ID, SenderID: d.SenderID, RequiresResponse: d.RequiresResponse, Received: received, Responded: d.Responded})
 		}
 	}
-	memberPage, resultPage := r.Members, r.Results
+	memberPage, resultPage := r.Members, recipient.VisibleResults(r.Results)
 	var nextOffset int
 
 	const pageSize = 64
+	maxEntries := max(len(memberPage), len(resultPage), pending)
 	memberPage = pageSlice(memberPage, offset, pageSize)
 	resultPage = pageSlice(resultPage, offset, pageSize)
 	inbox = pageSlice(inbox, offset, pageSize)
-	maxEntries := max(len(r.Members), len(r.Results), pending)
 	if offset < maxEntries && maxEntries-offset > pageSize {
 		nextOffset = offset + pageSize
 	}
 
 	members := make([]summary, 0, len(memberPage))
 	for _, m := range memberPage {
+		if !recipient.Allows("Results") {
+			m.ResultID = ""
+			m.Outcome = ""
+		}
+		if !recipient.Allows("Messages") {
+			m.AwaitingResponse = false
+		}
+		if recipient.Checkpoint != nil {
+			m.WorkKey = ""
+		}
 		members = append(members, summary{ID: m.ID, Role: m.Role, WorkKey: m.WorkKey, State: m.State, Outcome: m.Outcome, ResultID: m.ResultID, AwaitingResponse: m.AwaitingResponse})
 	}
 	return encode(struct {

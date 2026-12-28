@@ -14,7 +14,7 @@ import (
 func TestSendMessageDistinguishesOwnershipReadAndMutation(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
-	request := fixtureRequest(t, client, task.Hosted)
+	request := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	message := task.Message{ID: "delivery_fixture", Text: "Please review the new commit."}
 	fixture.expect(wireStep{method: http.MethodGet, path: path, status: http.StatusServiceUnavailable})
@@ -34,7 +34,7 @@ func TestSendMessageDistinguishesOwnershipReadAndMutation(t *testing.T) {
 func TestSendMessageRechecksAuthorityAfterOwnershipRead(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
-	request := fixtureRequest(t, client, task.Hosted)
+	request := fixtureRequest(t, client, task.ProviderHosted)
 	path := sessionsPath + "/" + fixtureSession
 	readStarted := make(chan struct{})
 	readReleased := make(chan struct{})

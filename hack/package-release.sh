@@ -26,6 +26,7 @@ root, output = map(Path, sys.argv[1:3])
 version = sys.argv[3]
 # A bounded installation bundle: no .env, private evidence, source snapshots or caches.
 paths = ['LICENSE', 'third_party/README.md', 'docs/image-licenses.md', 'go.mod', 'api/openapi.yaml', 'config/crd/bases',
+         'docs/recovery.md', 'config/research/catalog.yaml', 'config/research/task.json',
          'config/first-task/catalog.yaml', 'config/first-task/providers.json',
          'config/first-task/render.sh', 'config/first-task/task.json',
          'docs/mixed-provider-quickstart.md', 'config/mixed-provider/catalog.yaml',
@@ -34,7 +35,7 @@ paths = ['LICENSE', 'third_party/README.md', 'docs/image-licenses.md', 'go.mod',
          'config/mixed-provider/fixture/README.md', 'config/mixed-provider/fixture/data.csv',
          'config/mixed-provider/fixture/check.sh',
          'config/dependencies', 'config/rbac', 'config/install.yaml', 'config/deploy',
-         'docs/helm-installation.md', 'docs/deployment.md', 'docs/releasing.md',
+         'docs/helm-installation.md', 'docs/deployment.md', 'docs/external-worker.md', 'docs/releasing.md',
          'docs/developer-onboarding.md', 'docs/first-task.md', 'docs/assets',
          'docs/running.md', 'docs/http-api.md', 'docs/durable-running.md',
          'config/workspace/README.md',

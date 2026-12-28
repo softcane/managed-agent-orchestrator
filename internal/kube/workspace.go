@@ -219,7 +219,7 @@ func (b *limitedWorkspaceOutput) Write(p []byte) (int, error) {
 }
 
 func (w *Workspace) ownedPod(ctx context.Context, record task.Record) (*corev1.Pod, error) {
-	if record.SandboxUID == "" || record.SandboxName == "" || !task.IsSelfHosted(record.Workflow.Binding) {
+	if record.SandboxUID == "" || record.SandboxName == "" || !task.UsesSandbox(record.Workflow.Binding) {
 		return nil, task.ErrConflict
 	}
 	desired, err := resourcesFor(record)

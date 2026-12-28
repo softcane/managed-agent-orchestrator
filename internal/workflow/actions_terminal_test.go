@@ -9,6 +9,7 @@ import (
 )
 
 type terminalWorkerRuntime struct {
+	task.QueueRuntime
 	task.TeamRuntime
 	calls       []task.ToolCall
 	listErr     error
@@ -61,7 +62,7 @@ func terminalWorkerFixture() (Record, task.Record, Result, task.ToolCall) {
 	r.Members[0].Materialized = true
 	r.Members[0].State = task.Running
 	r.Members[0].SessionID = "lead-session"
-	worker := Member{ID: "worker", Role: "analyst", ExecutionID: executionID("worker", 1), Attempt: 1, Materialized: true, State: task.Running, SessionID: "worker-session", ResultID: "incomplete-result", Outcome: "incomplete", Workflow: task.Workflow{Role: "analyst", Binding: task.Binding{Provider: "anthropic", Mode: task.SelfHosted, EnvironmentID: "shared-queue"}}}
+	worker := Member{ID: "worker", Role: "analyst", ExecutionID: executionID("worker", 1), Attempt: 1, Materialized: true, State: task.Running, SessionID: "worker-session", ResultID: "incomplete-result", Outcome: "incomplete", Workflow: task.Workflow{Role: "analyst", Binding: task.Binding{Provider: "anthropic", Mode: task.OrchestratorManaged, EnvironmentID: "shared-queue"}}}
 	r.Members = append(r.Members, worker, Member{ID: "sibling", Role: "analyst", ExecutionID: executionID("sibling", 1), Attempt: 1, State: task.Accepted, Workflow: worker.Workflow})
 	call := task.ToolCall{ID: "result-call", TurnID: "turn-1", Name: "workflow_result", Arguments: `{"complete_task":false,"outcome":"incomplete","outputs":[],"limitations":"Saved partial work; request a follow-up assignment."}`}
 	actionID := "action-" + hash([]string{r.ID, worker.ExecutionID, call.TurnID, call.ID})[:32]
@@ -325,5 +326,51 @@ func TestOneShotAutomaticCleanupRequiresExactArchivedResultAndReceivedInbox(t *t
 				t.Fatal("insufficient archived-result or inbox evidence authorized automatic cleanup")
 			}
 		})
+	}
+}
+
+func (*terminalWorkerRuntime) Capabilities(b task.Binding) task.Capabilities {
+	return task.Capabilities{Queue: b.Provider == "anthropic" && task.UsesSandbox(b), Cancellation: true, Recovery: true}
+}
+
+func TestTerminalCoordinatorRetiresFinalReplyOnlyAfterClosure(t *testing.T) {
+	t.Parallel()
+	r := temporalRecord()
+	m := &r.Members[0]
+	m.Materialized, m.State, m.SessionID = true, task.Running, "lead-session"
+	m.Workflow.Binding = task.Binding{Provider: "openai", Mode: task.ProviderHosted}
+	m.ResultID, m.Outcome = "final", "success"
+	r.LatestResultID, r.CompletedRevision, r.State = m.ResultID, r.WorkRevision, "completed"
+	call := task.ToolCall{ID: "final-call", TurnID: "turn", Name: "workflow_result", Arguments: `{"complete_task":true,"outcome":"success"}`}
+	actionID := "action-" + hash([]string{r.ID, m.ExecutionID, call.TurnID, call.ID})[:32]
+	result := Result{ID: m.ResultID, ActionID: actionID, MemberID: m.ID, Role: m.Role, Outcome: m.Outcome, CompleteTask: true, Namespace: r.Namespace, TaskID: r.ID}
+	r.Results = []ResultRef{resultRef(result)}
+	r.Actions = []Action{{ID: actionID, MemberID: m.ID, ExecutionID: m.ExecutionID, Held: true, ReplyAttempted: true,
+		Reason: "reply_outcome_unknown", Reply: task.ToolReply{Call: call, Content: `{"result_id":"final","acceptance":"committed"}`}}}
+	child := task.Record{ID: m.ExecutionID, WorkItemID: m.ID, ParentID: r.ID, Attempt: 1, ExecutionBackend: "temporal",
+		Namespace: r.Namespace, State: task.Running, Workflow: m.Workflow, SessionID: m.SessionID, Deadline: r.Deadline,
+		RuntimeConnected: true, RuntimeTerminal: true, Reason: "provider_session_terminal"}
+	store := &terminalWorkerGraph{fixtureWorkflowStore: &fixtureWorkflowStore{saved: r}, result: result}
+	executions := &temporalExecutionStore{fixtureExecutionStore: fixtureExecutionStore{records: map[string]task.Record{child.ID: child}}}
+	runtime := &terminalWorkerRuntime{calls: []task.ToolCall{call}}
+	engine, err := NewEngine(store, executions, runtime, &terminalWorkerCompute{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.Authority = allowedAttempt{}
+	if err := engine.ProcessTools(t.Context(), r.Namespace, r.ID, m.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	current := store.saved.Members[0]
+	if !current.StopRequested || current.RecoveryRequested || store.saved.Actions[0].Retired || runtime.closes != 0 {
+		t.Fatal("terminal coordinator must request cleanup while preserving the pending reply")
+	}
+	if err := engine.CleanupMember(t.Context(), r.Namespace, r.ID, m.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved := store.saved
+	if saved.Members[0].State != task.Closed || saved.Members[0].Attempt != 1 || runtime.closes != 1 ||
+		!saved.HasCurrentFinalResult() || !saved.Actions[0].Retired || saved.Actions[0].ReplyConfirmed {
+		t.Fatal("expected a closed execution, preserved final result and retired unconfirmed reply")
 	}
 }

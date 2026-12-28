@@ -4,6 +4,11 @@ Connect to the private API through your deployment's access layer. The service
 accepts task routes only under its configured namespace. Request and response
 schemas are in [OpenAPI](../api/openapi.yaml).
 
+Use the same task URL across provider switches. Follow each member’s
+`execution_id`, `prior_executions` and optional `checkpoint` to see which
+attempt received the work. [Recovery permissions](recovery.md) come from
+the saved WorkflowTemplate. A caller cannot select a backup via HTTP.
+
 ## Submit a task
 
 Use your installation namespace and the name of an installed WorkflowTemplate.
@@ -73,7 +78,7 @@ The service pins both inputs at admission. Set `checkout` to the coordinator's
 aliases on every task. Use `[]` when the coordinator needs no checkout, even
 when it delegates repository work. The coordinator selects aliases for
 each worker on `workflow_delegate`. Assignments with selected checkouts
-require self-hosted Profiles. Configure [Git credentials and branch access](durable-running.md#configure-git-access)
+require OrchestratorManaged Profiles. Configure [Git credentials and branch access](durable-running.md#configure-git-access)
 for the remotes. The optional `work_board` points agents to a notes folder in
 one attached checkout. Omit `path` to use `.tasks/<task-id>` in that repository.
 Agents commit and push notes like other files. GitHub Issues and Projects have

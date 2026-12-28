@@ -3,11 +3,27 @@ set -euo pipefail
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
-if [[ $# -lt 5 || $# -gt 7 || ( $1 != render && $1 != apply ) ]]; then
-  die "Usage: $0 (render|apply) CONTEXT NAMESPACE BUILD IMAGE [STORAGE_CLASS] [ReadWriteMany|ReadWriteOnce]"
-fi
-operation=$1 context=$2 namespace=$3 build=$4 image=$5
-storage_class=${6:-} access_mode=${7:-ReadWriteMany}
+usage() {
+  die "Usage: $0 (render|apply) [--enable-sandbox] [--external-worker-url HTTPS_URL] CONTEXT NAMESPACE BUILD IMAGE [STORAGE_CLASS] [ReadWriteMany|ReadWriteOnce]"
+}
+[[ $# -gt 0 && ( $1 == render || $1 == apply ) ]] || usage
+operation=$1
+shift
+enable_sandbox=false
+external_worker_url=
+while [[ ${1:-} == --* ]]; do
+  case "$1" in
+    --enable-sandbox) enable_sandbox=true; shift ;;
+    --external-worker-url)
+      [[ $# -ge 2 && "$2" =~ ^https://([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]+)?(/[a-zA-Z0-9._~/-]*)?$ ]] || die "Invalid external worker HTTPS URL."
+      external_worker_url=$2
+      shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $# -ge 4 && $# -le 6 ]] || usage
+context=$1 namespace=$2 build=$3 image=$4
+storage_class=${5:-} access_mode=${6:-ReadWriteMany}
 [[ -n "$context" ]] || die "Specify an explicit Kubernetes context."
 [[ "$namespace" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] || die "Invalid Kubernetes namespace."
 [[ "$build" =~ ^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$ ]] || die "Use a lowercase release Build ID of up to 40 characters."
@@ -42,6 +58,16 @@ rewrite deployment.yaml \
   -e "s/name: mao-build$/name: mao-$build/" \
   -e "s|image: orchestrator:unconfigured$|image: \"$image\"|" \
   -e "s/orchestration.softcane.io\/build: build$/orchestration.softcane.io\/build: \"$build\"/"
+if [[ "$enable_sandbox" == true ]]; then
+  rewrite deployment.yaml -e '/--enable-provider-execution$/a\
+            - --enable-sandbox
+'
+fi
+if [[ -n "$external_worker_url" ]]; then
+  rewrite deployment.yaml -e "/--enable-provider-execution$/a\\
+            - \"--external-worker-url=$external_worker_url\"
+"
+fi
 rewrite service.yaml -e "s/orchestration.softcane.io\/build: build$/orchestration.softcane.io\/build: \"$build\"/"
 rewrite storage.yaml -e "s/ReadWriteMany/$access_mode/"
 if [[ -n "$storage_class" ]]; then
@@ -65,6 +91,7 @@ EOF_PATCH
   # Check the actual result so even array replacements or moves in a fixture
   # patch cannot alter the identity used for API and Temporal routing.
   if ! yq -o=json '.' "$scratch/rendered.yaml" | jq -e \
+    --argjson sandbox "$enable_sandbox" --arg endpoint "$external_worker_url" \
     --arg name "mao-$build" --arg namespace "$namespace" --arg build "$build" --arg image "$image" '
       def expected_labels:
         .["app.kubernetes.io/name"] == "managed-agent-orchestrator"
@@ -85,12 +112,16 @@ EOF_PATCH
           and env_source("MAO_NAMESPACE"; {fieldRef: {fieldPath: "metadata.namespace"}})
           and env_source("MAO_TEMPORAL_ADDRESS"; {configMapKeyRef: {name: "mao-config", key: "temporal-address"}})
           and env_source("MAO_TEMPORAL_NAMESPACE"; {configMapKeyRef: {name: "mao-config", key: "temporal-namespace"}})
+          and ([.args[] | select(test("^--?enable-sandbox(=|$)"))] ==
+               (if $sandbox then ["--enable-sandbox"] else [] end))
+          and ([.args[] | select(test("^--?external-worker-url(=|$)"))] ==
+               (if $endpoint == "" then [] else ["--external-worker-url=" + $endpoint] end))
           and expected_flag("temporal-build"; "MAO_BUILD")
           and expected_flag("namespace"; "MAO_NAMESPACE")
           and expected_flag("temporal-address"; "MAO_TEMPORAL_ADDRESS")
           and expected_flag("temporal-namespace"; "MAO_TEMPORAL_NAMESPACE")))
     ' >/dev/null; then
-    die "The Deployment patch changed the release image, Build ID or namespace contract."
+    die "The Deployment patch changed the release image, Build ID, namespace or compute ownership."
   fi
   mv "$scratch/rendered.yaml" "$scratch/deployment.yaml"
 fi

@@ -50,7 +50,9 @@ export ANTHROPIC_EGRESS_CIDRS='YOUR_CLAUDE_AND_GITHUB_CIDRS'
 ## 2. Start Kind and seed the repository
 
 Run **only [step 2 of the first-task guide](first-task.md#2-install-kubernetes-resources)**.
-It creates a fresh cluster, installs the controllers and starts Temporal.
+It creates a fresh cluster, installs Agent Sandbox and the two catalog
+CRDs, and starts Temporal. Both Profiles use `OrchestratorManaged` compute.
+Only the orchestrator polls the Anthropic environment queue.
 It also sets `WORK`, `CLUSTER`, `CONTEXT`, `NS` and the `k` helper used below.
 
 ```sh
@@ -97,6 +99,7 @@ k create secret generic claude-environment --from-file=key="$KEYS/anthropic-envi
 k create secret generic fixture-git-calculator --from-file=token="$KEYS/github-token"
 
 cat > "$WORK/values.yaml" <<YAML
+sandbox: {enabled: true}
 worker:
   build: "$BUILD"
   image: "$IMAGE"

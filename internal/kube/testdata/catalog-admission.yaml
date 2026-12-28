@@ -1,21 +1,12 @@
 apiVersion: orchestration.softcane.io/v1alpha1
-kind: Agent
-metadata: {name: analyst, namespace: research}
-spec: {provider: Anthropic, source: {id: agent-analyst}}
----
-apiVersion: orchestration.softcane.io/v1alpha1
-kind: Environment
-metadata: {name: analyst-environment, namespace: research}
-spec: {provider: Anthropic, source: {id: environment-analyst}}
----
-apiVersion: orchestration.softcane.io/v1alpha1
 kind: Profile
 metadata: {name: analyst, namespace: research}
 spec:
-  agentRef: {name: analyst}
-  environmentRef: {name: analyst-environment}
+  provider: Anthropic
+  agentID: agent-analyst
+  environmentID: environment-analyst
   account: research
-  mode: SelfHosted
+  mode: OrchestratorManaged
   sandbox:
     templateRef: {name: analyst-sandbox}
     containerName: worker

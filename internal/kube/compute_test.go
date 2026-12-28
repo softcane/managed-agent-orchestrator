@@ -22,7 +22,7 @@ func testRecord() task.Record {
 	snapshot, _ := json.Marshal(template.Object["spec"])
 	return task.Record{ID: "id", Namespace: "research", SessionID: "session", ComputeAttempted: true,
 		Claim:    task.Claim{ID: "work", SessionID: "session", Secret: "synthetic-work-secret"},
-		Workflow: task.Workflow{Binding: task.Binding{Provider: anthropicProvider, Mode: task.SelfHosted, EnvironmentID: "env", TemplateName: "template", TemplateUID: "template-uid", TemplateGeneration: 1, TemplateSpec: string(snapshot), ContainerName: "worker", CredentialRef: task.SecretReference{Name: "environment-key", Key: "key"}}},
+		Workflow: task.Workflow{Binding: task.Binding{Provider: anthropicProvider, Mode: task.OrchestratorManaged, EnvironmentID: "env", TemplateName: "template", TemplateUID: "template-uid", TemplateGeneration: 1, TemplateSpec: string(snapshot), ContainerName: "worker", CredentialRef: task.SecretReference{Name: "environment-key", Key: "key"}}},
 	}
 }
 

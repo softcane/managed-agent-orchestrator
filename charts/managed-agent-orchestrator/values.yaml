@@ -6,6 +6,11 @@ worker: {}
 #   build: abc123
 #   image: ghcr.io/softcane/managed-agent-orchestrator/orchestrator@sha256:...
 #   replicas: 1
+#   externalWorkerURL: https://workers.example.com/research
+
+# Enable only when running OrchestratorManaged Profiles and Git workspaces.
+sandbox:
+  enabled: false
 
 # Create mao-config and mao-secrets outside Helm. See docs/helm-installation.md.
 imagePullSecrets: []

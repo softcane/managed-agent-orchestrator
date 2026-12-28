@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-for tool in docker go git helm kind kubectl python3 openssl jq yq; do
+for tool in docker go git helm kind kubectl temporal python3 openssl jq yq; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mao-chart.XXXXXX")
@@ -50,7 +50,7 @@ owned=true
 kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 120s \
   --image kindest/node:v1.35.0@sha256:4613778f3cfcd10e615029370f5786704559103cf27bef934597ba562b269661 > "$evidence/cluster.log" 2>&1
 bash hack/install-controllers.sh "$MAO_CHART_CONTEXT" --development-network-policy > "$evidence/controllers.log" 2>&1
-# Reapplying the same pinned install must be safe and ready.
+# Reapplying the hosted-only install leaves Agent Sandbox absent.
 bash hack/install-controllers.sh "$MAO_CHART_CONTEXT" --development-network-policy > "$evidence/controllers-repeat.log" 2>&1
 k() { kubectl --context "$MAO_CHART_CONTEXT" -n chart-test "$@"; }
 kubectl --context "$MAO_CHART_CONTEXT" create namespace chart-test

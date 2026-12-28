@@ -24,7 +24,7 @@ func TestHostedTeamLifecycle(t *testing.T) {
 	const subTool = `{"type":"agent.custom_tool_use","id":"sevt_child","name":"workflow_result","session_thread_id":"sthr_child","input":{"outcome":"success","outputs":[]}}`
 	req := testCreate()
 	req.ParentTaskID = "task_parent"
-	req.Workflow.Binding.Mode = task.Hosted
+	req.Workflow.Binding.Mode = task.ProviderHosted
 
 	req.Workflow.OutputKinds = map[string]string{"package": "patch", "summary": "text"}
 	var mu sync.Mutex

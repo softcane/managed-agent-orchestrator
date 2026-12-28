@@ -47,25 +47,37 @@ type multiAgentPolicy struct {
 	MaxConcurrentSubagents int64 `json:"max_concurrent_subagents,omitempty"`
 }
 
+// Capabilities reports support for the selected OpenAI execution mode.
+func (c *Client) Capabilities(binding task.Binding) task.Capabilities {
+	if c.ValidateBinding(binding) != nil {
+		return task.Capabilities{}
+	}
+	return task.Capabilities{
+		CustomerManaged: binding.Mode == task.CustomerManaged,
+		Cancellation:    true,
+		Recovery:        true,
+	}
+}
+
 // ValidateBinding checks provider account identity and the supported session policy.
 func (c *Client) ValidateBinding(binding task.Binding) error {
 	if binding.Provider != providerName || binding.Account != c.account ||
 		(binding.RuntimeScope != "" && binding.RuntimeScope != c.runtimeScope) ||
-		!nativeID.MatchString(binding.AgentID) || binding.AgentVersion != 0 {
+		!nativeID.MatchString(binding.AgentID) || binding.AgentVersion != 0 || binding.QueueScope != "" {
 		return fmt.Errorf("%w: OpenAI binding or native cost policy is unsupported", task.ErrInvalid)
 	}
 	if binding.Review != "" && binding.Review != "none" && binding.Review != "auto_review" {
 		return fmt.Errorf("%w: unsupported OpenAI action review", task.ErrInvalid)
 	}
 	switch binding.Mode {
-	case task.Hosted:
+	case task.ProviderHosted:
 		if nativeID.MatchString(binding.EnvironmentID) &&
 			(binding.ContainerSize == "" || binding.ContainerSize == "small" ||
 				binding.ContainerSize == "medium" || binding.ContainerSize == "large") {
 			return nil
 		}
-	case task.SelfHosted:
-		if binding.ContainerSize == "" && (binding.WorkingDirectory == "" ||
+	case task.OrchestratorManaged, task.CustomerManaged:
+		if binding.EnvironmentID == "" && binding.ContainerSize == "" && (binding.WorkingDirectory == "" ||
 			path.IsAbs(binding.WorkingDirectory) && path.Clean(binding.WorkingDirectory) == binding.WorkingDirectory) {
 			return nil
 		}
@@ -82,7 +94,7 @@ func (c *Client) Verify(ctx context.Context, binding task.Binding) (task.Binding
 	if err != nil {
 		return task.Binding{}, err
 	}
-	if binding.Mode == task.Hosted {
+	if binding.Mode == task.ProviderHosted {
 		if err := c.verifyTemplate(ctx, binding.EnvironmentID); err != nil {
 			return task.Binding{}, err
 		}
@@ -157,10 +169,10 @@ func (s sessionResource) matches(req task.CreateRequest) bool {
 		return false
 	}
 	switch binding.Mode {
-	case task.Hosted:
+	case task.ProviderHosted:
 		return s.Environment.Type == hostedEnvironment && nativeID.MatchString(s.Environment.ID) &&
 			(s.Environment.TemplateID == "" || s.Environment.TemplateID == binding.EnvironmentID)
-	case task.SelfHosted:
+	case task.OrchestratorManaged, task.CustomerManaged:
 		if s.Environment.Type != selfHostedEnvironment || !nativeID.MatchString(s.Environment.ID) ||
 			!validRemote(s.Environment.RemoteURL) {
 			return false
@@ -218,7 +230,7 @@ func (c *Client) Create(ctx context.Context, req task.CreateRequest) (task.Sessi
 		return task.Session{}, creationFailed("prepare_request", "invalid_tools", 0, err)
 	}
 	environment := environmentResource{Type: hostedEnvironment, TemplateID: binding.EnvironmentID, ContainerSize: binding.ContainerSize}
-	if binding.Mode == task.SelfHosted {
+	if task.NeedsExecutor(binding) {
 		environment = environmentResource{Type: selfHostedEnvironment, WorkspaceDirectory: binding.WorkingDirectory}
 	}
 	body := sessionRequest{
@@ -281,7 +293,7 @@ func (c *Client) getSession(ctx context.Context, req task.CreateRequest, id stri
 	return session, nil
 }
 
-// Close cancels active execution and checks public API absence after deletion.
+// Close cancels active execution and verifies session absence after deletion.
 func (c *Client) Close(ctx context.Context, req task.CreateRequest, sessionID string) error {
 	session, err := c.getSession(ctx, req, sessionID)
 	if errors.Is(err, task.ErrNotFound) {
@@ -291,21 +303,19 @@ func (c *Client) Close(ctx context.Context, req task.CreateRequest, sessionID st
 		return err
 	}
 	switch session.Status {
-	case "in_progress", "requires_action":
-		cancelled, err := c.cancelTurn(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		if !cancelled && session.waitingForExecutor() {
-			// Input can be waiting for a connection before a public turn exists.
-			return c.deleteSession(ctx, req, sessionID)
-		}
-		return fmt.Errorf("%w: waiting for OpenAI cancellation readback", task.ErrUnavailable)
-	case "idle", "failed":
-		return c.deleteSession(ctx, req, sessionID)
+	case "in_progress", "requires_action", "idle", "failed":
 	default:
 		return fmt.Errorf("%w: unsupported OpenAI session cleanup state", task.ErrUnknown)
 	}
+	cancelled, err := c.cancelTurn(c.historyContext(ctx, req, "close-cancel", sessionID), sessionID)
+	if err != nil {
+		return err
+	}
+	// Input can be waiting for a connection before a public turn exists.
+	if !cancelled && (session.Status == "idle" || session.Status == "failed" || session.waitingForExecutor()) {
+		return c.deleteSession(ctx, req, sessionID)
+	}
+	return fmt.Errorf("%w: waiting for OpenAI cancellation readback", task.ErrUnavailable)
 }
 
 func (s sessionResource) waitingForExecutor() bool {
@@ -342,29 +352,18 @@ func (c *Client) cancelTurn(ctx context.Context, sessionID string) (bool, error)
 	}
 	for i := len(turns) - 1; i >= 0; i-- {
 		turn := turns[i]
-		if turn.Status != "queued" && turn.Status != "in_progress" && turn.Status != "waiting" {
+		active, err := activeTurn(turn)
+		if err != nil {
+			return false, err
+		}
+		if !active {
 			continue
 		}
-		err := c.sendEvent(ctx, sessionID, eventKey(sessionID, "cancel", turn.ID), inputEvent{Type: cancelEvent})
+		err = c.sendEvent(ctx, sessionID, eventKey(sessionID, "cancel", turn.ID), inputEvent{Type: cancelEvent})
 		if err != nil && !errors.Is(err, task.ErrUnknown) {
 			return false, err
 		}
 		return true, nil
 	}
 	return false, nil
-}
-
-// ObserveClaim rejects queue operations because OpenAI sessions own their execution environment.
-func (c *Client) ObserveClaim(context.Context, task.Binding) (task.Claim, bool, task.PollObservation, error) {
-	return task.Claim{}, false, task.PollObservation{}, fmt.Errorf("%w: OpenAI session has no work queue", task.ErrInvalid)
-}
-
-// Acknowledge is unused by OpenAI.
-func (c *Client) Acknowledge(context.Context, task.Binding, task.Claim) error {
-	return fmt.Errorf("%w: OpenAI session has no queued work to acknowledge", task.ErrInvalid)
-}
-
-// StopWork is unused by OpenAI.
-func (c *Client) StopWork(context.Context, task.Binding, task.Claim) error {
-	return fmt.Errorf("%w: OpenAI session has no queued work to stop", task.ErrInvalid)
 }

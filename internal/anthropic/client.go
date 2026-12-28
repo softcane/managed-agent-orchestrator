@@ -165,12 +165,24 @@ func validCredential(value string) bool {
 	return true
 }
 
+// Capabilities reports support for the selected Anthropic execution mode.
+func (c *Client) Capabilities(binding task.Binding) task.Capabilities {
+	if c.validateConfiguredBinding(binding) != nil {
+		return task.Capabilities{}
+	}
+	return task.Capabilities{
+		Queue:        task.UsesSandbox(binding),
+		Cancellation: true,
+		Recovery:     true,
+	}
+}
+
 // ValidateBinding checks that an accepted binding belongs to this runtime configuration.
 func (c *Client) ValidateBinding(binding task.Binding) error {
 	if binding.RuntimeScope == "" {
 		return fmt.Errorf("%w: anthropic binding has no accepted runtime scope", task.ErrInvalid)
 	}
-	if binding.Mode == task.SelfHosted && binding.QueueScope == "" {
+	if binding.Mode == task.OrchestratorManaged && binding.QueueScope == "" {
 		return fmt.Errorf("%w: anthropic binding has no accepted queue scope", task.ErrInvalid)
 	}
 	return c.validateConfiguredBinding(binding)
@@ -203,7 +215,7 @@ func (c *Client) queueScope(environmentID string) string {
 
 func (c *Client) validateConfiguredBinding(binding task.Binding) error {
 	if binding.QueueScope != "" &&
-		(!task.IsSelfHosted(binding) || binding.QueueScope != c.queueScope(binding.EnvironmentID)) {
+		(!task.UsesSandbox(binding) || binding.QueueScope != c.queueScope(binding.EnvironmentID)) {
 		return fmt.Errorf("%w: anthropic queue scope differs from runtime configuration", task.ErrInvalid)
 	}
 	if binding.Provider != "anthropic" || binding.Account != c.account ||
@@ -211,8 +223,8 @@ func (c *Client) validateConfiguredBinding(binding task.Binding) error {
 		(binding.RuntimeScope != "" && binding.RuntimeScope != c.bindingScope(binding)) ||
 		binding.AgentVersion < 0 || binding.AgentVersion > 1<<31-1 ||
 		(binding.Review != "" && !strings.EqualFold(binding.Review, "none")) || binding.ContainerSize != "" ||
-		(!task.IsSelfHosted(binding) && binding.Mode != task.Hosted) ||
-		(task.IsSelfHosted(binding) && c.environmentKeys[binding.EnvironmentID] == "") {
+		(!task.UsesSandbox(binding) && binding.Mode != task.ProviderHosted) ||
+		(task.UsesSandbox(binding) && c.environmentKeys[binding.EnvironmentID] == "") {
 		return fmt.Errorf("%w: anthropic binding differs from runtime configuration", task.ErrInvalid)
 	}
 	return nil

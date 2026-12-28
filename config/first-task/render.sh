@@ -14,7 +14,7 @@ for value in os.environ['EGRESS_CIDRS'].split(','):
         raise SystemExit('Specify scoped HTTPS destinations.')
 PY
 yq '
-  with(select(.kind == "Agent"); .spec.source.id = strenv(OPENAI_AGENT_ID)) |
+  with(select(.kind == "Profile"); .spec.agentID = strenv(OPENAI_AGENT_ID)) |
   with(select(.kind == "SandboxTemplate");
     .spec.podTemplate.spec.containers[0].image = strenv(OPENAI_WORKER_IMAGE) |
     .spec.networkPolicy.egress[1].to = (strenv(EGRESS_CIDRS) | split(",") | map({"ipBlock": {"cidr": .}}))

@@ -105,7 +105,7 @@ func TestRealWorkspaceRecovery(t *testing.T) {
 	compute := NewCompute(kubeClient)
 	record := task.Record{ID: "workspace-first", Namespace: ns, SessionID: "session-fixture", ComputeAttempted: true, Attempt: 1,
 		RuntimeEnvironmentID: "env-fixture", RuntimeRemoteURL: "https://fixture.invalid/relay",
-		Workflow: task.Workflow{Repositories: checkouts, Binding: task.Binding{Provider: "openai", Mode: task.SelfHosted, TemplateName: template.GetName(), ContainerName: "worker", WorkingDirectory: "/workspace", CredentialRef: task.SecretReference{Name: "executor-key", Key: "key"}}},
+		Workflow: task.Workflow{Repositories: checkouts, Binding: task.Binding{Provider: "openai", Mode: task.OrchestratorManaged, TemplateName: template.GetName(), ContainerName: "worker", WorkingDirectory: "/workspace", CredentialRef: task.SecretReference{Name: "executor-key", Key: "key"}}},
 	}
 	record.ExecutionBackend = "temporal"
 	record.Workflow.Binding, err = NewCatalog(kubeClient).FreezeCompute(ctx, ns, record.Workflow.Binding)

@@ -1,40 +1,22 @@
 apiVersion: orchestration.softcane.io/v1alpha1
-kind: Agent
-metadata: {name: lead}
-spec: {provider: OpenAI, source: {id: REPLACE_OPENAI_AGENT_ID}}
----
-apiVersion: orchestration.softcane.io/v1alpha1
-kind: Environment
-metadata: {name: lead}
-spec: {provider: OpenAI, source: {id: REPLACE_OPENAI_HOSTED_TEMPLATE_ID}}
----
-apiVersion: orchestration.softcane.io/v1alpha1
 kind: Profile
 metadata: {name: lead}
 spec:
-  agentRef: {name: lead}
-  environmentRef: {name: lead}
+  provider: OpenAI
+  agentID: REPLACE_OPENAI_AGENT_ID
+  environmentID: REPLACE_OPENAI_HOSTED_TEMPLATE_ID
   account: research
-  mode: Hosted
----
-apiVersion: orchestration.softcane.io/v1alpha1
-kind: Agent
-metadata: {name: analyst}
-spec: {provider: Anthropic, source: {id: REPLACE_ANTHROPIC_AGENT_ID}}
----
-apiVersion: orchestration.softcane.io/v1alpha1
-kind: Environment
-metadata: {name: analyst}
-spec: {provider: Anthropic, source: {id: REPLACE_ANTHROPIC_ENVIRONMENT_ID}}
+  mode: ProviderHosted
 ---
 apiVersion: orchestration.softcane.io/v1alpha1
 kind: Profile
 metadata: {name: analyst}
 spec:
-  agentRef: {name: analyst}
-  environmentRef: {name: analyst}
+  provider: Anthropic
+  agentID: REPLACE_ANTHROPIC_AGENT_ID
+  environmentID: REPLACE_ANTHROPIC_ENVIRONMENT_ID
   account: research
-  mode: SelfHosted
+  mode: OrchestratorManaged
   sandbox:
     templateRef: {name: analyst-sandbox}
     containerName: worker

@@ -12,7 +12,7 @@ func TestDeadlineContractExecutionUsesOriginalTaskDeadline(t *testing.T) {
 			r := executionRecord()
 			r.ExecutionBackend = "temporal"
 
-			r.Workflow.Binding.Mode = Hosted
+			r.Workflow.Binding.Mode = ProviderHosted
 
 			if expired {
 				r.Deadline = time.Now().Add(-time.Second)

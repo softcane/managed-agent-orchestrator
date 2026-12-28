@@ -47,36 +47,34 @@ type SecretReference struct {
 
 // Binding is an accepted snapshot. It contains credential references, never values.
 type Binding struct {
-	Pool                  *EnvironmentPool `json:"environment_pool,omitempty"`
-	QueueScope            string           `json:"queue_scope,omitempty"`
-	Provider              string           `json:"provider"`
-	Mode                  string           `json:"mode"`
-	Account               string           `json:"account"`
-	RuntimeScope          string           `json:"runtime_scope"`
-	AgentID               string           `json:"agent_id"`
-	AgentVersion          int64            `json:"agent_version"`
-	EnvironmentID         string           `json:"environment_id"`
-	ProfileName           string           `json:"profile_name"`
-	ProfileUID            string           `json:"profile_uid"`
-	ProfileGeneration     int64            `json:"profile_generation"`
-	AgentUID              string           `json:"agent_uid,omitempty"`
-	AgentGeneration       int64            `json:"agent_generation,omitempty"`
-	EnvironmentUID        string           `json:"environment_uid,omitempty"`
-	EnvironmentGeneration int64            `json:"environment_generation,omitempty"`
-	TemplateSpec          string           `json:"template_spec,omitempty"`
-	TemplateName          string           `json:"template_name"`
-	TemplateUID           string           `json:"template_uid,omitempty"`
-	TemplateGeneration    int64            `json:"template_generation,omitempty"`
-	ContainerName         string           `json:"container_name"`
-	WorkingDirectory      string           `json:"working_directory"`
-	CredentialRef         SecretReference  `json:"credential_ref"`
-	Review                string           `json:"review,omitempty"`
-	ContainerSize         string           `json:"container_size,omitempty"`
-	ProviderConfig        string           `json:"provider_config,omitempty"`
+	WorkerScope        string           `json:"worker_scope,omitempty"`
+	Pool               *EnvironmentPool `json:"environment_pool,omitempty"`
+	QueueScope         string           `json:"queue_scope,omitempty"`
+	Provider           string           `json:"provider"`
+	Mode               string           `json:"mode"`
+	Account            string           `json:"account"`
+	RuntimeScope       string           `json:"runtime_scope"`
+	AgentID            string           `json:"agent_id"`
+	AgentVersion       int64            `json:"agent_version"`
+	EnvironmentID      string           `json:"environment_id"`
+	ProfileName        string           `json:"profile_name"`
+	ProfileUID         string           `json:"profile_uid"`
+	ProfileGeneration  int64            `json:"profile_generation"`
+	TemplateSpec       string           `json:"template_spec,omitempty"`
+	TemplateName       string           `json:"template_name"`
+	TemplateUID        string           `json:"template_uid,omitempty"`
+	TemplateGeneration int64            `json:"template_generation,omitempty"`
+	ContainerName      string           `json:"container_name"`
+	WorkingDirectory   string           `json:"working_directory"`
+	CredentialRef      SecretReference  `json:"credential_ref"`
+	Review             string           `json:"review,omitempty"`
+	ContainerSize      string           `json:"container_size,omitempty"`
+	ProviderConfig     string           `json:"provider_config,omitempty"`
 }
 
 // Workflow freezes the declared output and accepted execution binding.
 type Workflow struct {
+	Fallback            *Fallback                     `json:"fallback,omitempty"`
 	Repositories        map[string]RepositoryCheckout `json:"repositories,omitempty"`
 	InspectionRetention bool                          `json:"inspection_retention,omitempty"`
 	Timeout             time.Duration                 `json:"timeout,omitempty"`
@@ -211,6 +209,7 @@ type Result struct {
 
 // Record is durable task state; its Claim secret is never public JSON.
 type Record struct {
+	Worker WorkerReceipt `json:"worker"`
 	// PoolProbe is the durable zero-based reservation sequence, never a provider retry.
 	PoolProbe         int64                 `json:"pool_probe,omitempty"`
 	PauseRevision     int64                 `json:"pause_revision,omitempty"`
@@ -239,6 +238,7 @@ type Record struct {
 	CreateAttempted      bool      `json:"create_attempted"`
 	ClaimAttempted       bool      `json:"claim_attempted"`
 	ClaimAcknowledged    bool      `json:"claim_acknowledged"`
+	CleanupVerified      bool      `json:"cleanup_verified,omitempty"`
 	ComputeAttempted     bool      `json:"compute_attempted"`
 	RuntimeConnected     bool      `json:"runtime_connected"`
 	ReplyAttempted       bool      `json:"reply_attempted"`
@@ -289,10 +289,6 @@ type Runtime interface {
 	Verify(context.Context, Binding) (Binding, error)
 	Create(context.Context, CreateRequest) (Session, error)
 	Find(context.Context, CreateRequest) (Session, bool, error)
-	// ObserveClaim polls once and returns sanitized evidence of that response.
-	ObserveClaim(context.Context, Binding) (Claim, bool, PollObservation, error)
-	Acknowledge(context.Context, Binding, Claim) error
-	StopWork(context.Context, Binding, Claim) error
 	Observe(context.Context, CreateRequest, string, Claim) (Observation, error)
 	Close(context.Context, CreateRequest, string) error
 }

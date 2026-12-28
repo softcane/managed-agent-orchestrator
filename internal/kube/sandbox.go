@@ -31,7 +31,7 @@ type computeResources struct {
 // Template edits or deletion cannot redirect an accepted execution or its cleanup.
 func resourcesFor(record task.Record) (computeResources, error) {
 	spec := record.Workflow.Binding
-	if record.ID == "" || len(validation.IsDNS1123Label(record.Namespace)) != 0 || !task.IsSelfHosted(spec) {
+	if record.ID == "" || len(validation.IsDNS1123Label(record.Namespace)) != 0 || !task.UsesSandbox(spec) {
 		return computeResources{}, fmt.Errorf("%w: task sandbox identity", task.ErrInvalid)
 	}
 	if spec.TemplateUID == "" || spec.TemplateGeneration < 1 || spec.TemplateSpec == "" {

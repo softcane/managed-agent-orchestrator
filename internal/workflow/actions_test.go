@@ -257,9 +257,9 @@ func TestDelegationFreezesExplicitRepositorySelection(t *testing.T) {
 		{name: "omitted"},
 		{name: "unknown alias", selection: `,"repositories":["other"]`},
 		{name: "duplicate alias", selection: `,"repositories":["app","app"]`},
-		{name: "hosted checkout", selection: `,"repositories":["app"]`, mode: task.Hosted},
-		{name: "hosted without checkout", selection: `,"repositories":[]`, mode: task.Hosted, accepted: true},
-		{name: "selected repo only", selection: `,"repositories":["app"]`, mode: task.SelfHosted, accepted: true, selected: true},
+		{name: "hosted checkout", selection: `,"repositories":["app"]`, mode: task.ProviderHosted},
+		{name: "hosted without checkout", selection: `,"repositories":[]`, mode: task.ProviderHosted, accepted: true},
+		{name: "selected repo only", selection: `,"repositories":["app"]`, mode: task.OrchestratorManaged, accepted: true, selected: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

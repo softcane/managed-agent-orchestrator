@@ -86,7 +86,7 @@ func executionRecord() Record {
 		ID: "task-example", Namespace: "research", Revision: 1, State: Running, ExecutionBackend: "temporal",
 		Deadline: time.Now().Add(time.Hour), SessionID: "session", CreateAttempted: true,
 		ClaimAttempted: true, Claim: Claim{ID: "work", SessionID: "session", Secret: "fixture"},
-		Workflow: Workflow{Binding: Binding{Provider: "anthropic", Mode: SelfHosted, Account: "test"}},
+		Workflow: Workflow{Binding: Binding{Provider: "anthropic", Mode: OrchestratorManaged, Account: "test"}},
 	}
 }
 
@@ -705,4 +705,8 @@ func TestRetirementRestartReverifiesReadsWithoutRepolling(t *testing.T) {
 	if runtime.observedPolls != 1 || runtime.verifications != 2 || len(store.record.ClaimPollHistory) != 1 || !store.record.ClaimPollHistory[0].Retires(observation) || store.record.ClaimAttempted {
 		t.Fatal("restart polled before reverifying and committing retirement evidence")
 	}
+}
+
+func (*testRuntime) Capabilities(b Binding) Capabilities {
+	return Capabilities{Queue: b.Provider == "anthropic" && UsesSandbox(b), Cancellation: true, Recovery: true}
 }

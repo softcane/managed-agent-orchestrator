@@ -33,6 +33,7 @@ func (*retainedPauseStore) TryLock(context.Context, string) (func() error, bool,
 }
 
 type retainedPauseRuntime struct {
+	task.QueueRuntime
 	task.Runtime
 	stopped bool
 }
@@ -98,4 +99,8 @@ func TestRetainedAnthropicWorkspaceCanDeleteItsOwnedKubernetesResources(t *testi
 	if store.record.Claim.Secret != "" {
 		t.Fatal("cleanup retained the private work secret after resource deletion")
 	}
+}
+
+func (*retainedPauseRuntime) Capabilities(task.Binding) task.Capabilities {
+	return task.Capabilities{Queue: true, Cancellation: true, Recovery: true}
 }

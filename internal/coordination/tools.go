@@ -168,6 +168,11 @@ func (t *Tools) HandleTool(ctx context.Context, ns, id, memberID string, attempt
 		if err = decode(call.Arguments, &input); err != nil {
 			return "", err
 		}
+		i := slices.IndexFunc(r.Members, func(m workflow.Member) bool { return m.ID == memberID })
+		if i < 0 || r.Members[i].Attempt != attempt || !r.Members[i].AllowsEvidence(input.Kind) {
+			return "", task.ErrConflict
+		}
+		participant := r.Members[i]
 		if input.Limit == 0 {
 			input.Limit = 20
 		}
@@ -190,7 +195,7 @@ func (t *Tools) HandleTool(ctx context.Context, ns, id, memberID string, attempt
 			}
 			value, err = boundedEvidencePage(reviews, input.Offset, input.Limit)
 		case "results":
-			value, err = boundedEvidencePage(r.Results, input.Offset, input.Limit)
+			value, err = boundedEvidencePage(participant.VisibleResults(r.Results), input.Offset, input.Limit)
 		default:
 			return "", task.ErrInvalid
 		}

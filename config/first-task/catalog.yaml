@@ -1,26 +1,12 @@
 # Render with render.sh. Set the namespace when applying these resources.
 apiVersion: orchestration.softcane.io/v1alpha1
-kind: Agent
-metadata: {name: first-task}
-spec:
-  provider: OpenAI
-  source: {id: REPLACE_AGENT_ID}
----
-apiVersion: orchestration.softcane.io/v1alpha1
-kind: Environment
-metadata: {name: first-task}
-spec:
-  provider: OpenAI
-  source: {selfHosted: true}
----
-apiVersion: orchestration.softcane.io/v1alpha1
 kind: Profile
 metadata: {name: first-task}
 spec:
-  agentRef: {name: first-task}
-  environmentRef: {name: first-task}
+  provider: OpenAI
+  agentID: REPLACE_AGENT_ID
   account: openai-first
-  mode: SelfHosted
+  mode: OrchestratorManaged
   sandbox:
     templateRef: {name: first-task}
     containerName: worker

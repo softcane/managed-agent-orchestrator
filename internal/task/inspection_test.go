@@ -35,7 +35,7 @@ func TestInspectionQuiescesBeforeRetentionAndPurgesOnlyAfterIntent(t *testing.T)
 	record := executionRecord()
 	record.ExecutionBackend = "temporal"
 	record.Workflow.InspectionRetention = true
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.Workflow.Binding.EnvironmentID = "environment"
 	record.ClaimObservation = &PollObservation{
 		Received: true, HTTPStatus: 200, WorkID: record.Claim.ID, SessionID: record.SessionID,
@@ -170,8 +170,9 @@ func TestInspectionExplicitPurgeBypassesUnverifiedQuiescence(t *testing.T) {
 	record := executionRecord()
 	record.ExecutionBackend = "temporal"
 	record.Workflow.InspectionRetention = true
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.StopRequested = true
+	record.Workflow.Binding.EnvironmentID = "environment"
 	record.ClaimAttempted = false
 	record.Claim = Claim{}
 	store := &testStore{record: record}
@@ -194,4 +195,12 @@ func TestInspectionExplicitPurgeBypassesUnverifiedQuiescence(t *testing.T) {
 		runtime.closes != 1 || compute.deletes != 1 || runtime.quiesces != 1 {
 		t.Fatal("explicit cleanup did not use ordinary verified deletion")
 	}
+}
+
+func (r *retentionRuntime) FindClaim(_ context.Context, _ Binding, sessionID string) (Claim, bool, error) {
+	return Claim{ID: "queued", SessionID: sessionID}, true, nil
+}
+
+func (r *retentionRuntime) VerifyRetiredClaim(_ context.Context, _ Binding, claim Claim) (bool, error) {
+	return r.store.record.PurgeRequested && r.closes > 0 && r.stops > 0 && r.store.record.Claim == claim, nil
 }

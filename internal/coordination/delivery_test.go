@@ -133,6 +133,48 @@ func TestReviewAndFinalDeliveryRequireTheSameCommits(t *testing.T) {
 	}
 }
 
+func TestFallbackRepositoryEvidence(t *testing.T) {
+	tools, r, _, candidate := repoEvidenceFixture(t)
+	ctx := t.Context()
+	submitter := r.Members[2]
+	submitter.Checkpoint = &workflow.Checkpoint{}
+	submitter.Workflow.Fallback = &task.Fallback{
+		Allow: []string{"Results", "Workspace"}, ResultNames: []string{"summary"},
+	}
+	commits := map[string]task.RepositoryCommit{"app": candidate}
+	references := []string{"saved-result"}
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, false); err == nil {
+		t.Error("named output grant allowed matching a commit outside the checkout")
+	}
+	submitter.Workflow.Repositories = r.Members[1].Workflow.Repositories
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, false); err != nil {
+		t.Fatalf("ordinary submission using a selected checkout and permitted result ID: %v", err)
+	}
+	review := task.ToolCall{Name: "workflow_review", Arguments: `{"result_id":"saved-result","approved":true,"findings":"Reviewed the changes","test_report":"go test passed"}`}
+	if _, err := tools.HandleTool(ctx, r.Namespace, r.ID, "auditor", 1, "approved", review); err != nil {
+		t.Fatal(err)
+	}
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, true); err == nil {
+		t.Error("named output grant allowed resolving the full saved result for review")
+	}
+	if err := tools.VerifyResult(ctx, r, submitter, commits, nil, true); err == nil {
+		t.Error("omitting references allowed reading prior approval evidence")
+	}
+	submitter.Workflow.Fallback.ResultNames = nil
+	submitter.Workflow.Repositories = nil
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, true); err != nil {
+		t.Fatalf("full results and workspace grants failed to deliver reviewed commits: %v", err)
+	}
+	submitter.Workflow.Fallback.Allow = []string{"Workspace"}
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, false); err == nil {
+		t.Error("workspace grant alone permitted reading a saved commit")
+	}
+	submitter.Workflow.Fallback.Allow = []string{"Results"}
+	if err := tools.VerifyResult(ctx, r, submitter, commits, references, false); err == nil {
+		t.Error("results grant alone permitted verifying a saved commit against Git")
+	}
+}
+
 func TestPauseChecksOrdinaryBranchAndReviewedResultRefs(t *testing.T) {
 	tools, r, _, _ := repoEvidenceFixture(t)
 	m := r.Members[1]

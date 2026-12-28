@@ -30,7 +30,7 @@ func (c *Client) Quiesce(ctx context.Context, req task.CreateRequest, id string,
 	default:
 		return fmt.Errorf("%w: unrecognized Anthropic inspection session status", task.ErrUnknown)
 	}
-	if task.IsSelfHosted(req.Workflow.Binding) && work.State != "stopped" {
+	if task.UsesSandbox(req.Workflow.Binding) && work.State != "stopped" {
 		if work.State == "queued" || work.State == "starting" || work.State == "active" {
 			body := struct {
 				Force bool `json:"force"`
@@ -41,7 +41,7 @@ func (c *Client) Quiesce(ctx context.Context, req task.CreateRequest, id string,
 		}
 		return fmt.Errorf("%w: waiting for Anthropic worker shutdown", task.ErrUnavailable)
 	}
-	closedRuns, err := c.noOpenInspectionRuns(ctx, req, id)
+	closedRuns, err := c.noOpenWorkflowRuns(ctx, req, id)
 	if err != nil {
 		return err
 	}
@@ -64,14 +64,14 @@ func (c *Client) VerifyQuiesced(ctx context.Context, req task.CreateRequest, id 
 	if err != nil {
 		return false, err
 	}
-	if task.IsSelfHosted(req.Workflow.Binding) && work.State != "stopped" {
+	if task.UsesSandbox(req.Workflow.Binding) && work.State != "stopped" {
 		return false, nil
 	}
-	return c.noOpenInspectionRuns(ctx, req, id)
+	return c.noOpenWorkflowRuns(ctx, req, id)
 }
 
 func (c *Client) inspectionWork(ctx context.Context, req task.CreateRequest, id string, claim task.Claim) (workResource, error) {
-	if !task.IsSelfHosted(req.Workflow.Binding) {
+	if !task.UsesSandbox(req.Workflow.Binding) {
 		return workResource{}, nil
 	}
 	if claim.SessionID != id || claim.ID == "" {
@@ -89,7 +89,7 @@ func (c *Client) inspectionWork(ctx context.Context, req task.CreateRequest, id 
 	}
 }
 
-func (c *Client) noOpenInspectionRuns(ctx context.Context, req task.CreateRequest, sessionID string) (bool, error) {
+func (c *Client) noOpenWorkflowRuns(ctx context.Context, req task.CreateRequest, sessionID string) (bool, error) {
 	events, err := c.listEvents(ctx, req, sessionID, "workflow_run.created", "workflow_run.status_ended")
 	if err != nil {
 		return false, err

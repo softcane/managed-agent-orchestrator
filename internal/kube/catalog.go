@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -25,6 +26,8 @@ const (
 // Catalog resolves namespace-local configuration into immutable assignment snapshots.
 type Catalog struct {
 	reader client.Reader
+	// DisableSandbox rejects managed Profiles before SandboxTemplate discovery or reads.
+	DisableSandbox bool
 }
 
 // NewCatalog creates a reader for namespace-local, direct-ID catalog resources.
@@ -46,8 +49,13 @@ func (c *Catalog) Resolve(ctx context.Context, namespace, name string) (task.Wor
 	if err != nil {
 		return task.Workflow{}, err
 	}
+	fallback, err := parseFallback(spec)
+	if err != nil {
+		return task.Workflow{}, err
+	}
 	resolved.Instructions = spec.Instructions
 	resolved.OutputKinds = outputs
+	resolved.Fallback = fallback
 
 	if err := copyTeam(workflowSpec, &resolved); err != nil {
 		return task.Workflow{}, err
@@ -111,6 +119,43 @@ func outputKindValue(kind catalogv1.OutputKind) (string, bool) {
 	}
 }
 
+func parseFallback(spec catalogv1.CoordinatorSpec) (*task.Fallback, error) {
+	policy := spec.Fallback
+	if policy == nil {
+		return nil, nil
+	}
+	if name := policy.ProfileRef.Name; len(validation.IsDNS1123Subdomain(name)) != 0 ||
+		name == spec.ProfileRef.Name || policy.MaxAttempts < 2 || policy.MaxAttempts > 8 ||
+		policy.Allow == nil || len(policy.Allow) > 4 {
+		return nil, fmt.Errorf("%w: fallback policy", task.ErrInvalid)
+	}
+
+	allow := make([]string, 0, len(policy.Allow))
+	for _, class := range policy.Allow {
+		switch class {
+		case "Input", "Results", "Messages", "Workspace":
+		default:
+			return nil, fmt.Errorf("%w: fallback data class", task.ErrInvalid)
+		}
+		if slices.Contains(allow, string(class)) {
+			return nil, fmt.Errorf("%w: duplicate fallback data class", task.ErrInvalid)
+		}
+		allow = append(allow, string(class))
+	}
+	if policy.ResultNames != nil && (!slices.Contains(allow, "Results") || len(policy.ResultNames) == 0 || len(policy.ResultNames) > 8) {
+		return nil, fmt.Errorf("%w: fallback result names require Results permission", task.ErrInvalid)
+	}
+	for i, name := range policy.ResultNames {
+		if len(validation.IsDNS1123Label(name)) != 0 || slices.Contains(policy.ResultNames[:i], name) {
+			return nil, fmt.Errorf("%w: invalid or duplicate fallback result name", task.ErrInvalid)
+		}
+	}
+	return &task.Fallback{
+		ProfileName: policy.ProfileRef.Name, MaxAttempts: policy.MaxAttempts, Allow: allow,
+		ResultNames: slices.Clone(policy.ResultNames),
+	}, nil
+}
+
 func copyTeam(spec catalogv1.WorkflowTemplateSpec, resolved *task.Workflow) error {
 	roles := make(map[string]catalogv1.RoleSpec, len(spec.Roles))
 	for _, role := range spec.Roles {
@@ -130,10 +175,14 @@ func copyTeam(spec catalogv1.WorkflowTemplateSpec, resolved *task.Workflow) erro
 		if err != nil {
 			return err
 		}
+		fallback, err := parseFallback(role.CoordinatorSpec)
+		if err != nil {
+			return err
+		}
 		resolved.Roles = append(resolved.Roles, task.Role{
 			Name: role.Name, ProfileName: role.ProfileRef.Name, Instructions: role.Instructions,
 			OutputKinds: outputs, DependsOn: slices.Clone(role.DependsOn), DelegateRoles: slices.Clone(role.DelegateRoles),
-			CloseAfterResult: role.CloseAfterResult,
+			CloseAfterResult: role.CloseAfterResult, Fallback: fallback,
 		})
 	}
 	if err := validateDependencies(roles); err != nil {
@@ -186,101 +235,51 @@ func (c *Catalog) ResolveProfile(ctx context.Context, namespace, name string) (t
 	if len(validation.IsDNS1123Label(namespace)) != 0 {
 		return task.Binding{}, fmt.Errorf("%w: namespace", task.ErrInvalid)
 	}
-	profile, err := c.readProfile(ctx, namespace, name)
-	if err != nil {
+	var profile catalogv1.Profile
+	if err := c.read(ctx, namespace, name, "profile", &profile); err != nil {
 		return task.Binding{}, err
 	}
 	binding, err := profileBinding(&profile)
 	if err != nil {
 		return task.Binding{}, err
 	}
-	agent, environment := &catalogv1.Agent{}, &catalogv1.Environment{}
-	agentSpec, environmentSpec := &agent.Spec, &environment.Spec
-	if err := c.read(ctx, namespace, profile.Spec.AgentRef.Name, "agent", agent); err != nil {
-		return task.Binding{}, err
-	}
-	if err := c.read(ctx, namespace, profile.Spec.EnvironmentRef.Name, "environment", environment); err != nil {
-		return task.Binding{}, err
-	}
-	agentProvider, agentKnown := providerID(agentSpec.Provider)
-	environmentProvider, environmentKnown := providerID(environmentSpec.Provider)
-	if !agentKnown || !environmentKnown || agentProvider != environmentProvider {
-		return task.Binding{}, fmt.Errorf("%w: agent and environment use different providers", task.ErrInvalid)
-	}
-	binding.Provider = agentProvider
-	if binding.Provider == openAIProvider && environmentSpec.Source.SelfHosted != task.IsSelfHosted(binding) {
-		return task.Binding{}, fmt.Errorf("%w: OpenAI environment source and profile mode do not match", task.ErrInvalid)
-	}
-	agentSource, err := resolveSource(*agentSpec, false)
-	if err != nil {
-		return task.Binding{}, err
-	}
-	environmentSource, err := resolveSource(*environmentSpec, true)
-	if err != nil {
-		return task.Binding{}, err
-	}
-	binding.AgentID = agentSource
-	binding.EnvironmentID = environmentSource
-	binding.AgentUID, binding.AgentGeneration = string(agent.GetUID()), agent.GetGeneration()
-	binding.EnvironmentUID, binding.EnvironmentGeneration = string(environment.GetUID()), environment.GetGeneration()
-	if len(profile.Spec.EnvironmentPool) > 0 {
-		if binding.Provider != anthropicProvider || !task.IsSelfHosted(binding) || len(profile.Spec.EnvironmentPool) > 7 {
-			return task.Binding{}, fmt.Errorf("%w: environmentPool requires self-hosted Anthropic and at most seven standbys", task.ErrInvalid)
+	if task.UsesSandbox(binding) {
+		if c.DisableSandbox {
+			return task.Binding{}, fmt.Errorf("%w: managed Sandbox compute is disabled", task.ErrInvalid)
 		}
-		pool := &task.EnvironmentPool{Entries: []task.PoolEntry{binding.PoolEntry()}}
-		for _, candidate := range profile.Spec.EnvironmentPool {
-			var env catalogv1.Environment
-			if err := c.read(ctx, namespace, candidate.EnvironmentRef.Name, "pool environment", &env); err != nil {
-				return task.Binding{}, err
-			}
-			id, err := resolveSource(env.Spec, true)
-			provider, _ := providerID(env.Spec.Provider)
-			ref := task.SecretReference(candidate.CredentialRef)
-			if err != nil || provider != anthropicProvider || id == "" || len(validation.IsDNS1123Subdomain(ref.Name)) != 0 || len(validation.IsConfigMapKey(ref.Key)) != 0 {
-				return task.Binding{}, fmt.Errorf("%w: invalid environmentPool entry", task.ErrInvalid)
-			}
-			for _, prior := range pool.Entries {
-				if prior.ID == id || prior.CredentialRef == ref {
-					return task.Binding{}, fmt.Errorf("%w: duplicate native environment or credential reference", task.ErrInvalid)
-				}
-			}
-			pool.Entries = append(pool.Entries, task.PoolEntry{ID: id, UID: string(env.UID), Generation: env.Generation, CredentialRef: ref})
-		}
-		binding.Pool = pool
-	}
-	if task.IsSelfHosted(binding) {
 		return c.FreezeCompute(ctx, namespace, binding)
 	}
 	return binding, nil
 }
 
-func (c *Catalog) readProfile(ctx context.Context, namespace, name string) (catalogv1.Profile, error) {
-	var profile catalogv1.Profile
-	if err := c.read(ctx, namespace, name, "profile", &profile); err != nil {
-		return catalogv1.Profile{}, err
-	}
-	if profile.Spec.RemovedTimeoutSeconds != nil || profile.Spec.RemovedSpendControl != nil {
-		return catalogv1.Profile{}, fmt.Errorf("%w: profile contains removed session fields", task.ErrInvalid)
-	}
-	return profile, nil
-}
+var accountAlias = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 func profileBinding(profile *catalogv1.Profile) (task.Binding, error) {
 	spec := profile.Spec
-	mode := spec.Mode
-	if mode == "" {
-		mode = task.SelfHosted
-	}
+	provider, providerValid := providerID(spec.Provider)
 	review, reviewValid := reviewValue(spec.Review)
 	containerSize, sizeValid := containerSizeValue(spec.ContainerSize)
-	if !reviewValid || !sizeValid || (mode != task.Hosted && mode != task.SelfHosted) ||
-		(mode == task.SelfHosted) != (spec.Sandbox != nil) ||
-		strings.TrimSpace(spec.Account) == "" {
+	mode := spec.Mode
+	environmentRequired := provider == anthropicProvider || mode == task.ProviderHosted
+	if spec.RemovedTimeoutSeconds != nil || spec.RemovedSpendControl != nil ||
+		!providerValid || !reviewValid || !sizeValid ||
+		(mode != task.ProviderHosted && mode != task.OrchestratorManaged && mode != task.CustomerManaged) ||
+		(mode == task.OrchestratorManaged) != (spec.Sandbox != nil) ||
+		(mode == task.CustomerManaged && provider != openAIProvider) ||
+		!validNativeID(string(spec.AgentID)) || !accountAlias.MatchString(spec.Account) ||
+		(spec.ContainerSize != "" && (provider != openAIProvider || mode != task.ProviderHosted)) ||
+		(spec.Review == "AutoReview" && provider != openAIProvider) ||
+		(environmentRequired && !validNativeID(string(spec.EnvironmentID))) ||
+		(!environmentRequired && spec.EnvironmentID != "") {
 		return task.Binding{}, fmt.Errorf("%w: profile configuration", task.ErrInvalid)
 	}
 	binding := task.Binding{
-		Mode: mode, Account: spec.Account, Review: review, ContainerSize: containerSize,
+		Provider: provider, Mode: mode, Account: spec.Account, Review: review, ContainerSize: containerSize,
+		AgentID: string(spec.AgentID), EnvironmentID: string(spec.EnvironmentID),
 		ProfileName: profile.Name, ProfileUID: string(profile.UID), ProfileGeneration: profile.Generation,
+	}
+	if mode == task.CustomerManaged {
+		binding.WorkingDirectory = "/workspace"
 	}
 	if sandbox := spec.Sandbox; sandbox != nil {
 		dir := sandbox.WorkingDirectory
@@ -289,15 +288,47 @@ func profileBinding(profile *catalogv1.Profile) (task.Binding, error) {
 		}
 		if len(validation.IsDNS1123Subdomain(sandbox.TemplateRef.Name)) != 0 ||
 			len(validation.IsDNS1123Label(sandbox.ContainerName)) != 0 ||
-			len(validation.IsDNS1123Subdomain(sandbox.CredentialRef.Name)) != 0 ||
-			len(validation.IsConfigMapKey(sandbox.CredentialRef.Key)) != 0 ||
-			!path.IsAbs(dir) || path.Clean(dir) != dir {
+			!validCredentialRef(sandbox.CredentialRef) ||
+			len(dir) > 4096 || !path.IsAbs(dir) || path.Clean(dir) != dir {
 			return task.Binding{}, fmt.Errorf("%w: profile sandbox", task.ErrInvalid)
 		}
 		binding.TemplateName, binding.ContainerName, binding.WorkingDirectory = sandbox.TemplateRef.Name, sandbox.ContainerName, dir
 		binding.CredentialRef = task.SecretReference(sandbox.CredentialRef)
 	}
+	if spec.EnvironmentPool != nil {
+		if provider != anthropicProvider || mode != task.OrchestratorManaged || len(spec.EnvironmentPool) == 0 || len(spec.EnvironmentPool) > 7 {
+			return task.Binding{}, fmt.Errorf("%w: environmentPool requires OrchestratorManaged Anthropic and one to seven standbys", task.ErrInvalid)
+		}
+		pool, err := environmentPool(binding.PoolEntry(), spec.EnvironmentPool)
+		if err != nil {
+			return task.Binding{}, err
+		}
+		binding.Pool = pool
+	}
 	return binding, nil
+}
+
+func environmentPool(primary task.PoolEntry, standbys []catalogv1.PoolEnvironment) (*task.EnvironmentPool, error) {
+	entries := make([]task.PoolEntry, 1, len(standbys)+1)
+	entries[0] = primary
+	for _, candidate := range standbys {
+		id := string(candidate.EnvironmentID)
+		if !validNativeID(id) || !validCredentialRef(candidate.CredentialRef) {
+			return nil, fmt.Errorf("%w: invalid environmentPool entry", task.ErrInvalid)
+		}
+		ref := task.SecretReference(candidate.CredentialRef)
+		for _, prior := range entries {
+			if prior.ID == id || prior.CredentialRef == ref {
+				return nil, fmt.Errorf("%w: duplicate native environment or credential reference", task.ErrInvalid)
+			}
+		}
+		entries = append(entries, task.PoolEntry{ID: id, CredentialRef: ref})
+	}
+	return &task.EnvironmentPool{Entries: entries}, nil
+}
+
+func validCredentialRef(ref catalogv1.SecretReference) bool {
+	return len(validation.IsDNS1123Subdomain(ref.Name)) == 0 && len(validation.IsConfigMapKey(ref.Key)) == 0
 }
 
 func reviewValue(value string) (string, bool) {

@@ -12,7 +12,6 @@ var GroupVersion = schema.GroupVersion{Group: "orchestration.softcane.io", Versi
 // AddToScheme registers the catalog resources.
 func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,
-		&Agent{}, &AgentList{}, &Environment{}, &EnvironmentList{},
 		&Profile{}, &ProfileList{}, &WorkflowTemplate{}, &WorkflowTemplateList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
@@ -25,34 +24,6 @@ type LocalReference struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	Name string `json:"name"`
-}
-
-// NativeSource selects an existing native resource or per-session OpenAI compute.
-// +kubebuilder:validation:XValidation:rule="!has(self.resourceRef)",message="resourceRef was removed; supply the native provider id"
-// +kubebuilder:validation:XValidation:rule="(has(self.id) ? 1 : 0) + (has(self.selfHosted) && self.selfHosted ? 1 : 0) == 1",message="exactly one of id or selfHosted must be selected"
-// +kubebuilder:validation:XValidation:rule="!has(self.selfHosted) || self.selfHosted",message="selfHosted must be true when present"
-type NativeSource struct {
-	// Reject removed input before Kubernetes can silently prune it.
-	// +optional
-	RemovedResourceRef *runtime.RawExtension `json:"resourceRef,omitempty"`
-	// ID is the identifier of an existing resource in the native provider.
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=256
-	// +kubebuilder:validation:Pattern=`^\S+$`
-	// +optional
-	ID string `json:"id,omitempty"`
-	// SelfHosted requests a new per-session OpenAI environment instead of an existing one.
-	// +optional
-	SelfHosted bool `json:"selfHosted,omitempty"`
-}
-
-// CatalogSpec selects a provider and an existing resource.
-type CatalogSpec struct {
-	// Provider identifies the native API that owns the selected resource.
-	// +kubebuilder:validation:Enum=Anthropic;OpenAI
-	Provider string `json:"provider"`
-	// Source selects exactly one existing ID or a self-hosted environment.
-	Source NativeSource `json:"source"`
 }
 
 // SecretReference selects a same-namespace Secret key.
@@ -86,63 +57,41 @@ type SandboxSpec struct {
 	CredentialRef SecretReference `json:"credentialRef"`
 }
 
-// Agent references a provider agent managed outside this orchestrator.
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.source.selfHosted)",message="agents require an existing agent source"
-// +kubebuilder:object:root=true
-// +kubebuilder:resource:scope=Namespaced
-// +kubebuilder:storageversion
-type Agent struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              CatalogSpec `json:"spec"`
-}
-
-// AgentList holds a list of catalog agents.
-// +kubebuilder:object:root=true
-type AgentList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Agent `json:"items"`
-}
-
-// Environment selects reusable or per-session provider compute.
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.source.selfHosted) || self.spec.provider == 'OpenAI'",message="only OpenAI supports per-session self-hosted environments"
-// +kubebuilder:object:root=true
-// +kubebuilder:resource:scope=Namespaced
-// +kubebuilder:storageversion
-type Environment struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              CatalogSpec `json:"spec"`
-}
-
-// EnvironmentList holds a list of catalog environments.
-// +kubebuilder:object:root=true
-type EnvironmentList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Environment `json:"items"`
-}
+// NativeID identifies a resource that customers configure in a provider account.
+// +kubebuilder:validation:MaxLength=256
+// +kubebuilder:validation:Pattern=`^[^\x00-\x20\x7f]+$`
+type NativeID string
 
 // PoolEnvironment pairs a standby environment with its own connector credential.
 type PoolEnvironment struct {
-	// EnvironmentRef names an Anthropic Environment in this namespace.
-	EnvironmentRef LocalReference `json:"environmentRef"`
-	// CredentialRef selects the corresponding environment key in this namespace.
+	// EnvironmentID identifies an Anthropic queue in the configured provider account.
+	EnvironmentID NativeID `json:"environmentID"`
+	// CredentialRef selects the corresponding environment key in the Profile's namespace.
 	CredentialRef SecretReference `json:"credentialRef"`
 }
 
-// ProfileSpec pairs catalog resources with a provider account and compute settings.
-// +kubebuilder:validation:XValidation:rule="!has(self.environmentPool) || ((!has(self.mode) || self.mode == 'SelfHosted') && self.environmentPool.all(e, e.environmentRef.name != self.environmentRef.name))",message="a pool requires self-hosted mode and distinct standby environments"
-// +kubebuilder:validation:XValidation:rule="(!has(self.mode) || self.mode == 'SelfHosted') == has(self.sandbox)",message="SelfHosted requires sandbox and Hosted forbids it"
+// ProfileSpec selects existing provider resources, a deployment account, and compute settings.
+// +kubebuilder:validation:XValidation:rule="(self.mode == 'OrchestratorManaged') == has(self.sandbox)",message="sandbox is required for OrchestratorManaged and forbidden for other modes"
+// +kubebuilder:validation:XValidation:rule="!has(self.containerSize) || (self.provider == 'OpenAI' && self.mode == 'ProviderHosted')",message="containerSize requires ProviderHosted OpenAI"
+// +kubebuilder:validation:XValidation:rule="!has(self.review) || self.review == 'None' || self.provider == 'OpenAI'",message="AutoReview requires OpenAI"
+// +kubebuilder:validation:XValidation:rule="self.mode != 'CustomerManaged' || self.provider == 'OpenAI'",message="CustomerManaged requires OpenAI"
+// +kubebuilder:validation:XValidation:rule="has(self.environmentID) == (self.provider == 'Anthropic' || self.mode == 'ProviderHosted')",message="environmentID is required for Anthropic and ProviderHosted, and forbidden for other OpenAI modes"
+// +kubebuilder:validation:XValidation:rule="!has(self.environmentPool) || (self.provider == 'Anthropic' && self.mode == 'OrchestratorManaged')",message="environmentPool requires OrchestratorManaged Anthropic"
+// +kubebuilder:validation:XValidation:rule="!has(self.environmentPool) || self.environmentPool.all(e, e.environmentID != self.environmentID && self.environmentPool.filter(other, other.environmentID == e.environmentID).size() == 1)",message="environmentPool must contain distinct native standby IDs different from environmentID"
+// +kubebuilder:validation:XValidation:rule="!has(self.environmentPool) || !has(self.sandbox) || self.environmentPool.all(e, (e.credentialRef.name != self.sandbox.credentialRef.name || e.credentialRef.key != self.sandbox.credentialRef.key) && self.environmentPool.filter(other, other.credentialRef.name == e.credentialRef.name && other.credentialRef.key == e.credentialRef.key).size() == 1)",message="environmentPool must contain distinct credential references different from sandbox.credentialRef"
 // +kubebuilder:validation:XValidation:rule="!has(self.timeoutSeconds) && !has(self.spendControl)",message="Profile timeoutSeconds and spendControl were removed"
 type ProfileSpec struct {
-	// AgentRef selects the provider agent in this namespace.
-	AgentRef LocalReference `json:"agentRef"`
-	// EnvironmentRef selects the provider environment in this namespace.
-	EnvironmentRef LocalReference `json:"environmentRef"`
-	// EnvironmentPool lists additional self-hosted Anthropic environments in
-	// preference order. The primary environmentRef is tried first.
+	// Provider identifies the native API that owns the configured resources.
+	// +kubebuilder:validation:Enum=Anthropic;OpenAI
+	Provider string `json:"provider"`
+	// AgentID identifies an existing agent in the configured provider account.
+	AgentID NativeID `json:"agentID"`
+	// EnvironmentID identifies the OpenAI hosted environment template or the
+	// Anthropic environment. OpenAI managed sessions obtain this ID at creation.
+	// +optional
+	EnvironmentID NativeID `json:"environmentID,omitempty"`
+	// EnvironmentPool lists standby Anthropic queues in preference order for
+	// OrchestratorManaged compute. The primary environmentID is tried first.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
@@ -150,21 +99,19 @@ type ProfileSpec struct {
 	EnvironmentPool []PoolEnvironment `json:"environmentPool,omitempty"`
 	// Account names a provider account configured in the orchestrator deployment.
 	// +kubebuilder:validation:MaxLength=128
-	// +kubebuilder:validation:Pattern=`^\S+$`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._-]+$`
 	Account string `json:"account"`
-	// Mode selects hosted sessions or dedicated self-hosted compute.
-	// +kubebuilder:default=SelfHosted
-	// +kubebuilder:validation:Enum=Hosted;SelfHosted
-	// +optional
-	Mode string `json:"mode,omitempty"`
-	// Sandbox configures dedicated compute when mode is SelfHosted.
+	// Mode selects whether the provider, orchestrator, or customer manages compute.
+	// +kubebuilder:validation:Enum=ProviderHosted;OrchestratorManaged;CustomerManaged
+	Mode string `json:"mode"`
+	// Sandbox configures dedicated compute for OrchestratorManaged mode.
 	// +optional
 	Sandbox *SandboxSpec `json:"sandbox,omitempty"`
 	// Review selects the provider's review behavior for submitted work.
 	// +kubebuilder:validation:Enum=None;AutoReview
 	// +optional
 	Review string `json:"review,omitempty"`
-	// ContainerSize selects the provider's self-hosted container size.
+	// ContainerSize selects the provider's container size.
 	// +kubebuilder:validation:Enum=Small;Medium;Large
 	// +optional
 	ContainerSize string `json:"containerSize,omitempty"`
@@ -197,7 +144,35 @@ type ProfileList struct {
 // +kubebuilder:validation:Enum=Text;JSON;Patch
 type OutputKind string
 
+// FallbackDataClass identifies data a replacement may receive.
+// +kubebuilder:validation:Enum=Input;Results;Messages;Workspace
+type FallbackDataClass string
+
+// FallbackSpec authorizes a replacement under a different provider's Profile.
+// +kubebuilder:validation:XValidation:rule="!has(self.resultNames) || self.allow.exists(data, data == 'Results')",message="resultNames requires Results in allow"
+type FallbackSpec struct {
+	// ProfileRef selects the replacement Profile in this namespace.
+	ProfileRef LocalReference `json:"profileRef"`
+	// MaxAttempts bounds total attempts for this assignment, including the first.
+	// +kubebuilder:validation:Minimum=2
+	// +kubebuilder:validation:Maximum=8
+	MaxAttempts int64 `json:"maxAttempts"`
+	// Allow grants access to the named data classes. An empty list grants none.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=4
+	Allow []FallbackDataClass `json:"allow"`
+	// ResultNames restricts Results permission to the named outputs.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	ResultNames []string `json:"resultNames,omitempty"`
+}
+
 // CoordinatorSpec configures the profile, instructions, and required output.
+// +kubebuilder:validation:XValidation:rule="!has(self.fallback) || self.fallback.profileRef.name != self.profileRef.name",message="fallback must reference a different Profile"
 type CoordinatorSpec struct {
 	// ProfileRef selects the provider binding in this namespace.
 	ProfileRef LocalReference `json:"profileRef"`
@@ -210,6 +185,9 @@ type CoordinatorSpec struct {
 	// +kubebuilder:validation:MaxProperties=8
 	// +kubebuilder:validation:XValidation:rule="self.all(name, name.size() <= 63 && name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))",message="output name must be a DNS label"
 	OutputKinds map[string]OutputKind `json:"outputKinds"`
+	// Fallback authorizes replacement after verified shutdown. Omit it to disable fallback.
+	// +optional
+	Fallback *FallbackSpec `json:"fallback,omitempty"`
 }
 
 // RoleSpec defines a reusable assignment recipe within a workflow.

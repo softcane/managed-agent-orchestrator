@@ -70,7 +70,7 @@ func (s *State) poolRequest(req Request, now time.Time) (PoolRequest, bool) {
 	b := r.Workflow.Binding
 	if !ok || r.Revision != req.Revision || !s.fenced(r.ID, req.Owner, now) || !s.allowed(r, now) ||
 		r.State != task.Accepted || r.StopRequested || r.CreateAttempted || r.ClaimAttempted || r.ComputeAttempted ||
-		r.SessionID != "" || r.RuntimeEnvironmentID != "" || b.Provider != "anthropic" || !task.IsSelfHosted(b) ||
+		r.SessionID != "" || r.RuntimeEnvironmentID != "" || b.Provider != "anthropic" || !task.UsesSandbox(b) ||
 		r.PoolProbe < 0 || r.PoolProbe == math.MaxInt64 || b.Pool == nil || len(b.Pool.Entries) < 2 ||
 		b.Pool.Entries[r.PoolProbe%int64(len(b.Pool.Entries))] != b.PoolEntry() {
 		return PoolRequest{}, false

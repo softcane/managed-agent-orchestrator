@@ -22,8 +22,7 @@ installation rather than applying both over the same resources.
   private Temporal frontend using an address and namespace. Restrict access to
   that frontend at the infrastructure layer. Keep the Temporal namespace,
   Kubernetes task namespace and encryption key stable for the lifetime of the installation.
-- Install the Agent Sandbox controller and extensions alongside a CNI that
-  enforces Kubernetes NetworkPolicies. Install the orchestrator's
+- Use a CNI that enforces Kubernetes NetworkPolicies. Install the two
   [catalog CRDs](../config/crd/bases). The
   [namespace and ServiceAccount example](../config/install.yaml) uses
   `research`. Adapt the namespace and binding subject to the target namespace,
@@ -95,13 +94,33 @@ kubectl --context "$CONTEXT" -n "$NAMESPACE" rollout status "deployment/mao-$BUI
 MAO_PREFLIGHT_BUILD="$BUILD" hack/preflight.sh "$CONTEXT" "$NAMESPACE" "$STORAGE_CLASS"
 ```
 
+These commands deploy hosted tasks with read-only catalog access. For
+[customer workers](external-worker.md), pass `--external-worker-url HTTPS_URL`
+immediately after both `render` and `apply`. The endpoint must be reachable
+from the orchestrator Pod and must never contain a credential.
+
+For OrchestratorManaged tasks, including Git checkouts, run these additional
+steps **before** preflight and deployment. Use a fresh namespace and the
+same ServiceAccount as above.
+
+```sh
+bash hack/install-controllers.sh "$CONTEXT" --agent-sandbox
+kubectl --context "$CONTEXT" -n "$NAMESPACE" apply -f config/rbac/sandbox.yaml
+kubectl --context "$CONTEXT" -n "$NAMESPACE" create rolebinding managed-agent-orchestrator-sandbox \
+  --role=managed-agent-orchestrator-sandbox \
+  --serviceaccount="$NAMESPACE:managed-agent-orchestrator"
+```
+
+Add `--enable-sandbox` immediately after `render` and `apply` in the deployment
+commands. In each preflight command, put it after the StorageClass, followed
+by any SandboxTemplate names to inspect.
+
 Run preflight with an operator identity that can read the named ConfigMap and
 Secret, inspect the cluster and impersonate the application ServiceAccount.
-For dedicated compute, append the installed SandboxTemplate names after the
-StorageClass in each preflight command. Preflight inspects managed policy and
-Pod identity fields. `MAO_PREFLIGHT_BUILD` also requires operator exec access
-and checks that UID 65532 can write, hard-link and read a temporary file in
-the artifact root on the bound claim.
+For dedicated compute, preflight inspects managed policy and
+Pod identity fields. `MAO_PREFLIGHT_BUILD` checks the rollout, bound claim
+and compute flag. The readiness probe checks file writes, hard links and
+reads under the service identity. Hosted preflight needs no Pod exec rights.
 Set `MAO_PREFLIGHT_LOCAL_IMAGES=1` to execute the helper's status operation
 inside each locally loaded template image as its configured image user, with
 Docker networking disabled.

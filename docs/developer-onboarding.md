@@ -198,8 +198,8 @@ If you choose another namespace, update the namespaced example manifests and
 HTTP task URLs to match.
 
 Choose the Kubernetes cluster and create its task namespace. Install the
-[catalog CRDs](../config/crd/bases), Agent Sandbox and its extensions, and the
-ServiceAccount and permissions described in the deployment guide. Use networking
+[two catalog CRDs](../config/crd/bases) and the
+ServiceAccount and permissions described in the deployment guide. Install Agent Sandbox and its extensions only for OrchestratorManaged execution. Use networking
 that enforces Kubernetes NetworkPolicy. Kind is suitable for local development;
 a cloud installation uses your chosen cluster.
 
@@ -219,10 +219,11 @@ provider. Configure only the providers and execution modes you need.
 
 | Mode | Where commands run | What you configure |
 | --- | --- | --- |
-| `SelfHosted` | Your Kubernetes Sandbox. This can be local or in the cloud. Models still run at the provider. | Worker image, SandboxTemplate, connector credentials and provider environment choice. |
-| `Hosted` | Provider-managed compute. | A supported existing provider environment and Profile. |
+| `OrchestratorManaged` | Your Kubernetes Sandbox. This can be local or in the cloud. Models still run at the provider. | Worker image, SandboxTemplate, connector credentials and provider environment choice. |
+| `ProviderHosted` | Provider-managed compute. | A supported existing provider environment and Profile. |
+| `CustomerManaged` | Customer-owned OpenAI executor. | [Trusted worker endpoint](external-worker.md) and its own provider credentials. |
 
-Assignments with selected repository checkouts require `SelfHosted` Profiles.
+Assignments with selected repository checkouts require `OrchestratorManaged` Profiles.
 An assignment without a selected checkout can use supported hosted execution.
 
 For self-hosted OpenAI execution, the service creates a per-session environment
@@ -271,9 +272,7 @@ the orchestrator may use an existing provider resource.
 
 | Object | Purpose |
 | --- | --- |
-| `Agent` | References an existing native provider agent ID. |
-| `Environment` | References a provider environment or selects per-session OpenAI self-hosted execution. |
-| `Profile` | Combines an Agent, Environment, provider account and execution settings. Self-hosted Profiles also select a SandboxTemplate and credential reference. |
+| `Profile` | Native agent ID, provider account, execution mode and applicable environment ID. OrchestratorManaged Profiles also select a SandboxTemplate and credential reference. |
 | `WorkflowTemplate` | Defines the coordinator, allowed roles, deadline, required work and review policy. |
 
 A `SandboxTemplate` belongs to Agent Sandbox. It defines the image, worker
@@ -281,13 +280,10 @@ container, workspace volume, resource limits and network policy. A `Sandbox`
 is a request for actual compute; its Pod runs the worker. A persistent volume
 claim, or PVC, requests a disk when a workspace needs one.
 
-```text
-WorkflowTemplate coordinator or role
-  -> Profile
-     -> Agent and Environment
-     -> configured provider account
-     -> SandboxTemplate and worker credential, when self-hosted
-```
+Each coordinator or role selects a local Profile. The service freezes its
+settings and any [approved recovery policy](recovery.md) before starting
+work. The [research example](../config/research/catalog.yaml) uses hosted
+agents only. Its replacement can read the brief and receives no original goal.
 
 Define these resources using the [catalog API types](../api/v1alpha1/types.go)
 and [CRD schemas](../config/crd/bases). Applying a catalog configures references;

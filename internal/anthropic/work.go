@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
@@ -33,7 +34,7 @@ var _ task.RetiredClaimInspector = (*Client)(nil)
 // configured by the operator. The list is frozen into this binding's runtime
 // scope; it cannot be expanded by a model or changed for accepted work.
 func (c *Client) KnownRetiredClaim(binding task.Binding, observation task.PollObservation) bool {
-	if c.ValidateBinding(binding) != nil || !task.IsSelfHosted(binding) || !observation.Received ||
+	if c.ValidateBinding(binding) != nil || !task.UsesSandbox(binding) || !observation.Received ||
 		observation.HTTPStatus != http.StatusOK || observation.State != "stopped" ||
 		observation.Failure != "unexpected_state" || observation.EnvironmentID != binding.EnvironmentID {
 		return false
@@ -50,7 +51,7 @@ func (c *Client) VerifyRetiredClaim(ctx context.Context, binding task.Binding, c
 	if err := c.ValidateBinding(binding); err != nil {
 		return false, err
 	}
-	if !task.IsSelfHosted(binding) {
+	if !task.UsesSandbox(binding) {
 		return false, task.ErrInvalid
 	}
 	work, err := c.getWork(ctx, binding.EnvironmentID, claim)
@@ -84,7 +85,7 @@ func (c *Client) FindClaim(ctx context.Context, binding task.Binding, sessionID 
 	if err := c.ValidateBinding(binding); err != nil {
 		return task.Claim{}, false, err
 	}
-	if !task.IsSelfHosted(binding) || !nativeID.MatchString(sessionID) {
+	if !task.UsesSandbox(binding) || !nativeID.MatchString(sessionID) {
 		return task.Claim{}, false, task.ErrInvalid
 	}
 	query := url.Values{"limit": {"100"}}
@@ -169,14 +170,15 @@ func (c *Client) ObserveClaim(ctx context.Context, binding task.Binding) (task.C
 	if err := c.ValidateBinding(binding); err != nil {
 		return task.Claim{}, false, task.PollObservation{Failure: "invalid_binding"}, err
 	}
-	if !task.IsSelfHosted(binding) {
+	if !task.UsesSandbox(binding) {
 		return task.Claim{}, false, task.PollObservation{Failure: "unsupported_mode"}, fmt.Errorf("%w: hosted anthropic sessions have no work queue", task.ErrInvalid)
 	}
 	var work *workResource
 	var status int
-	// Avoid immediately reclaiming the same unacknowledged terminal delivery.
-	// This parameter does not authorize retry after an uncertain poll outcome.
-	query := url.Values{"reclaim_older_than_ms": {"60000"}}
+	// Ambiguous claims are quarantined, so this orchestrator never needs
+	// to reclaim pending work. The API offers a finite age threshold only.
+	const reclaimAge = 100 * 365 * 24 * time.Hour
+	query := url.Values{"reclaim_older_than_ms": {strconv.FormatInt(reclaimAge.Milliseconds(), 10)}}
 	if err := c.requestWithStatus(ctx, "poll work", http.MethodGet, workPath(binding.EnvironmentID)+"/poll", query, nil, &work, binding.EnvironmentID, &status); err != nil {
 		failure := "transport_error"
 		if status >= 200 && status < 300 {
@@ -251,7 +253,7 @@ func (c *Client) Acknowledge(ctx context.Context, binding task.Binding, claim ta
 	if err := c.ValidateBinding(binding); err != nil {
 		return err
 	}
-	if !task.IsSelfHosted(binding) {
+	if !task.UsesSandbox(binding) {
 		return fmt.Errorf("%w: hosted anthropic sessions have no work queue", task.ErrInvalid)
 	}
 	work, err := c.getWork(ctx, binding.EnvironmentID, claim)
@@ -290,7 +292,7 @@ func (c *Client) StopWork(ctx context.Context, binding task.Binding, claim task.
 	if err := c.ValidateBinding(binding); err != nil {
 		return err
 	}
-	if !task.IsSelfHosted(binding) {
+	if !task.UsesSandbox(binding) {
 		return fmt.Errorf("%w: hosted anthropic sessions have no work queue", task.ErrInvalid)
 	}
 	work, err := c.getWork(ctx, binding.EnvironmentID, claim)

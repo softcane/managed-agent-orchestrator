@@ -9,16 +9,17 @@ import (
 // Engine advances saved executions for Temporal. Each transition owns one task
 // lock and persists mutation intent before external requests.
 type Engine struct {
-	store   Store
-	runtime Runtime
-	compute Compute
+	store    Store
+	runtime  Runtime
+	compute  Compute
+	external ExternalWorker
 	// Now can be set before execution for deterministic deadline tests.
 	Now func() time.Time
 }
 
 // NewEngine creates a worker without starting background goroutines.
 func NewEngine(store Store, runtime Runtime, compute Compute) (*Engine, error) {
-	if store == nil || runtime == nil || compute == nil {
+	if store == nil || runtime == nil {
 		return nil, ErrInvalid
 	}
 	return &Engine{store: store, runtime: runtime, compute: compute, Now: time.Now}, nil
@@ -83,6 +84,13 @@ func (e *Engine) AdvanceTemporal(ctx context.Context, namespace, id string) (err
 	}
 	if err := e.runtime.ValidateBinding(record.Workflow.Binding); err != nil {
 		return e.hold(ctx, &record, "runtime_account_changed")
+	}
+	b := record.Workflow.Binding
+	if UsesSandbox(b) && e.compute == nil {
+		return e.hold(ctx, &record, "sandbox_disabled")
+	}
+	if b.Mode == CustomerManaged && !e.workerMatches(b) {
+		return e.hold(ctx, &record, "worker_scope_changed")
 	}
 	switch record.State {
 	case Accepted, Creating:
@@ -166,12 +174,13 @@ func (e *Engine) create(ctx, transitionCtx context.Context, record *Record) erro
 	record.RuntimeEnvironmentID = session.EnvironmentID
 	record.RuntimeRemoteURL = session.RemoteURL
 	switch {
-	case !IsSelfHosted(record.Workflow.Binding):
+	case !NeedsExecutor(record.Workflow.Binding):
 		record.State = Running
-	case record.Workflow.Binding.Provider == "openai":
-		record.State = Launching
 	default:
-		record.State = Claiming
+		record.State = Launching
+		if _, ok := e.queue(record.Workflow.Binding); ok {
+			record.State = Claiming
+		}
 	}
 	record.Reason = ""
 	return e.save(ctx, record)
@@ -192,11 +201,15 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 		return e.hold(ctx, record, "work_claim_outcome_unknown")
 	}
 
+	queue, ok := e.queue(record.Workflow.Binding)
+	if !ok {
+		return e.hold(ctx, record, "queue_capability_unavailable")
+	}
 	record.ClaimAttempted = true
 	if err := e.save(ctx, record); err != nil {
 		return err
 	}
-	claim, found, observation, err := e.runtime.ObserveClaim(ctx, record.Workflow.Binding)
+	claim, found, observation, err := queue.ObserveClaim(ctx, record.Workflow.Binding)
 	if err == nil && !found && claim == (Claim{}) && observation.ConfirmsEmptyQueue() {
 		// The receipt and reset commit together. An earlier empty response can
 		// never clear a later poll whose response was lost.
@@ -243,16 +256,17 @@ func (e *Engine) claim(ctx context.Context, record *Record) error {
 }
 
 func (e *Engine) launch(ctx context.Context, record *Record) error {
-	if record.Workflow.Binding.Provider == "anthropic" && IsSelfHosted(record.Workflow.Binding) && record.Claim.Secret == "" {
+	queue, requiresClaim := e.queue(record.Workflow.Binding)
+	if requiresClaim && record.Claim.Secret == "" {
 		// A persisted launch without its original secret must not trigger a
 		// fresh poll or assignment replacement.
 		return e.hold(ctx, record, "sandbox_claim_secret_missing")
 	}
-	if record.Workflow.Binding.Provider == "anthropic" && !record.ClaimAcknowledged {
+	if requiresClaim && !record.ClaimAcknowledged {
 		if !HasClaimSecretEvidence(*record) {
 			return e.hold(ctx, record, "work_claim_outcome_unknown")
 		}
-		if err := e.runtime.Acknowledge(ctx, record.Workflow.Binding, record.Claim); err != nil {
+		if err := queue.Acknowledge(ctx, record.Workflow.Binding, record.Claim); err != nil {
 			if errors.Is(err, ErrUnknown) {
 				return e.hold(ctx, record, "work_acknowledgement_unknown")
 			}
@@ -264,6 +278,9 @@ func (e *Engine) launch(ctx context.Context, record *Record) error {
 	if !record.ComputeAttempted {
 		record.ComputeAttempted = true
 		return e.save(ctx, record)
+	}
+	if record.Workflow.Binding.Mode == CustomerManaged {
+		return e.observeWorker(ctx, record)
 	}
 	observation, err := e.compute.Ensure(ctx, *record)
 	computeReason := observation.Issue.reason()
@@ -304,10 +321,15 @@ func (e *Engine) launch(ctx context.Context, record *Record) error {
 }
 
 func (e *Engine) observe(ctx context.Context, record *Record) error {
+	if record.Workflow.Binding.Mode == CustomerManaged && !record.RuntimeTerminal {
+		if err := e.observeWorker(ctx, record); err != nil || record.State != Running || record.Reason != "" {
+			return err
+		}
+	}
 	wasConnected, wasTerminal, previousReason := record.RuntimeConnected, record.RuntimeTerminal, record.Reason
 	computeReason := ""
 	var failedPod *FailedPod
-	if IsSelfHosted(record.Workflow.Binding) && record.SandboxUID != "" && !record.RuntimeTerminal {
+	if UsesSandbox(record.Workflow.Binding) && record.SandboxUID != "" && !record.RuntimeTerminal {
 		sandbox, err := e.compute.Ensure(ctx, *record)
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrUnknown) {
 			record.RuntimeTerminal = true
@@ -501,7 +523,11 @@ func (e *Engine) deleteResources(ctx context.Context, record *Record) error {
 			return err
 		}
 	}
-	if IsSelfHosted(record.Workflow.Binding) {
+	if record.Workflow.Binding.Mode == CustomerManaged {
+		e.stopWorker(ctx, record, &status)
+	} else if UsesSandbox(record.Workflow.Binding) && e.compute == nil {
+		status.note("sandbox_disabled", ErrUnknown)
+	} else if UsesSandbox(record.Workflow.Binding) {
 		deleteCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 		deleted, err := e.compute.Delete(deleteCtx, *record)
 		cancel()
@@ -513,6 +539,13 @@ func (e *Engine) deleteResources(ctx context.Context, record *Record) error {
 	}
 	if record.ClaimAttempted && (record.Claim.ID == "" || record.Claim.SessionID != record.SessionID) {
 		status.note("cleanup_work_identity_unknown", ErrUnknown)
+	}
+	// StopWork also accepts an absent item. A cleanup-only retirement needs
+	// stronger evidence: exact stopped work and an independently absent session.
+	unpolled := !record.ClaimAttempted && record.Claim.ID != "" &&
+		record.Workflow.Binding.Provider == "anthropic" && UsesSandbox(record.Workflow.Binding)
+	if unpolled && status.held == "" && status.pending == "" {
+		status.note("cleanup_retirement_unverified", e.verifyCleanupClaim(ctx, *record))
 	}
 	if record.PurgeRequested && record.State == Closed && (status.held != "" || status.pending != "") {
 		record.Reason = status.held
@@ -530,12 +563,30 @@ func (e *Engine) deleteResources(ctx context.Context, record *Record) error {
 	}
 	record.State = Closed
 	record.ResourcesRetained = false
+	record.CleanupVerified = unpolled
 	record.Claim.Secret = ""
 	record.Reason = ""
 	if record.PauseStage == PauseDeleting {
 		record.Reason = PauseWorkspaceClosedReason
 	}
 	return e.save(ctx, record)
+}
+
+func (e *Engine) verifyCleanupClaim(ctx context.Context, record Record) error {
+	inspector, ok := e.runtime.(RetiredClaimInspector)
+	if !ok || !HasUnpolledCleanupClaim(record) {
+		return ErrUnknown
+	}
+	verifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	verified, err := inspector.VerifyRetiredClaim(verifyCtx, record.Workflow.Binding, record.Claim)
+	if err != nil {
+		return err
+	}
+	if !verified {
+		return ErrUnknown
+	}
+	return nil
 }
 
 func (e *Engine) stopProvider(ctx context.Context, record *Record, status *cleanupStatus) error {
@@ -549,8 +600,13 @@ func (e *Engine) stopProvider(ctx context.Context, record *Record, status *clean
 		status.note("session_cleanup_pending", err)
 	}
 	if record.Claim.ID != "" && record.Claim.SessionID == record.SessionID {
+		queue, ok := e.queue(record.Workflow.Binding)
+		if !ok {
+			status.note("queue_capability_unavailable", ErrUnknown)
+			return nil
+		}
 		workCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-		err := e.runtime.StopWork(workCtx, record.Workflow.Binding, record.Claim)
+		err := queue.StopWork(workCtx, record.Workflow.Binding, record.Claim)
 		cancel()
 		status.note("work_cleanup_pending", err)
 	}
@@ -571,7 +627,11 @@ func (e *Engine) resolveCleanupIdentities(ctx context.Context, record *Record, s
 			}
 		}
 	}
-	if record.ClaimAttempted && record.Claim.ID == "" {
+	// Managed Anthropic sessions can enqueue work before the first poll.
+	// Recover only cleanup identity, without recording a poll that never ran.
+	binding := record.Workflow.Binding
+	queuedSession := record.SessionID != "" && binding.Provider == "anthropic" && UsesSandbox(binding)
+	if (record.ClaimAttempted || queuedSession) && record.Claim.ID == "" {
 		if err := e.inspectCleanupClaim(ctx, record, status); err != nil {
 			return err
 		}
@@ -618,7 +678,7 @@ func (e *Engine) retireObservedClaim(ctx context.Context, record *Record) (bool,
 	}
 	classified := original
 	classified.Disposition = "closed_predecessor"
-	if !classified.ConfirmsRetiredWork() {
+	if !classified.ConfirmsRetiredWork() || AlreadyRetiredPoll(record.ClaimPollHistory, original) {
 		return false, nil
 	}
 	if record.Workflow.InspectionRetention {

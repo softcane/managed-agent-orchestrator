@@ -18,7 +18,7 @@ func nativeWorkerTool(name string) bool {
 }
 
 func (c *Client) podRecoveryEvents(ctx context.Context, req task.CreateRequest, id string, claim task.Claim) ([]eventResource, error) {
-	if !task.IsSelfHosted(req.Workflow.Binding) || claim.SessionID != id || claim.ID == "" {
+	if !task.UsesSandbox(req.Workflow.Binding) || claim.SessionID != id || claim.ID == "" {
 		return nil, task.ErrInvalid
 	}
 	if _, err := c.getSession(ctx, req, id); err != nil {

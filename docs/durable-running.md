@@ -299,24 +299,59 @@ not a non-dispatch proof. Such uncertainty still needs an exact native receipt
 or the recipient's acknowledged read from the durable inbox. Required answers
 and independent review remain required.
 
-The native environment queue keeps a small, secret-free retirement receipt when
-an owned execution releases it after verified closure. A later task may use
-that receipt only in the same namespace and native account, environment and
-security scopes. Profile names, agent versions and compute configuration do
-not determine ownership of the native queue. The service still reads back the
-exact stopped work and verifies the old session is absent before recording the
-stale poll as retired. Only a separate subsequent step can poll again.
+### Reuse an Anthropic environment after cancellation
 
-The task workflow checks queue authority again when saving that retirement and
-rechecks cancellation, revision and lock fences after the lookup. File-only
-workspace retention after native shutdown can leave a retirement receipt;
-inspection retention of native work cannot. Unknown or foreign claims stay held.
-Receipts contain identities and an authority digest, not credentials or work
-secrets. They survive queue rollover and remain with queue history, adding one
-small record per completed execution; they are not silently expired.
+Anthropic can [enqueue work when it creates a self-hosted session](https://platform.claude.com/docs/en/api/http/beta/environments/work/poll).
+Session deletion, work shutdown and queue delivery are separate operations.
+A stopped item can still have an undelivered or unacknowledged queue entry.
 
-An operator can also authorize an exact retired work identity. The orchestrator
-still checks that the work stopped and the session is absent before polling again.
+If cancellation arrives before polling, the service looks up work for
+the owned session and environment. It saves the exact identity before
+shutdown, without a secret. Before releasing the reservation, it verifies
+the work is stopped, the session is absent and owned compute is gone.
+Missing or conflicting evidence keeps the reservation. A lost poll reply
+[still quarantines the queue](../test/formal/queue-handoff.md), even after
+the service finds and stops the execution's work.
+
+Temporal saves a retirement receipt when a closed execution releases its
+queue after a confirmed claim or verified cleanup without an outstanding
+poll. File-only retention after ordinary worker shutdown can preserve a
+receipt. Retaining native work for inspection cannot supply this proof.
+Receipts contain identities and an authority digest, survive history
+rollover and add one small record per settled execution. Protect queue
+history along with task history.
+
+If a later poll delivers that stopped item, the service checks the previous
+owner and the current reservation. Cross-task checks require the same
+namespace, account, environment and security scopes. The service reads
+the exact stopped work again and checks the old session is absent. It
+records the disposition before issuing a separate poll. A repeated delivery
+of the same retired identity in one execution, an unknown owner or a
+different scope stops progress. No stopped delivery authorizes a worker.
+
+The [poll API](https://platform.claude.com/docs/en/api/http/beta/environments/work/poll)
+supports a minimum age for reclaiming pending deliveries. The service uses
+36,500 days because it never recovers an ambiguous claim by polling again.
+This finite interval leaves fresh deliveries available. It cannot remove a
+pending entry. Other pollers with a shorter interval may still receive it.
+Keep one polling system per environment.
+
+### Interpret queue statistics
+
+[Queue statistics](https://platform.claude.com/docs/en/api/http/beta/environments/work/stats)
+count waiting deliveries in `depth` and polled, unacknowledged deliveries
+in `pending`. The oldest timestamp covers both. `workers_polling` covers
+only workers that supplied an ID in the last 30 seconds.
+
+- Check native work, session and worker identities before acting on a
+  nonzero count. An expired heartbeat cannot establish shutdown.
+- Never [acknowledge](https://platform.claude.com/docs/en/api/http/beta/environments/work/ack)
+  stopped work to clear a metric. Acknowledgement starts the normal handoff.
+- For an old delivery outside available history, an administrator can
+  configure the exact `retiredWork` identity after independently proving
+  ownership. The service still checks native shutdown. Routine cancellations
+  require no configuration entry. Keep an unresolved claim on hold and use
+  a separate standby environment if one is configured.
 
 Anthropic Sandboxes use `--max-idle=0` with the pinned worker CLI. The task
 deadline, release and cancellation control worker lifetime, so an idle developer

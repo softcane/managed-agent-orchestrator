@@ -1,9 +1,49 @@
 package task
 
+// HasUnpolledCleanupClaim identifies work discovered solely for shutdown.
+// It is neither a poll receipt nor proof that cleanup has finished.
+func HasUnpolledCleanupClaim(r Record) bool {
+	b := r.Workflow.Binding
+	if b.Provider != "anthropic" || !UsesSandbox(b) || !observedNativeID(b.EnvironmentID) ||
+		(r.RuntimeEnvironmentID != "" && r.RuntimeEnvironmentID != b.EnvironmentID) ||
+		!r.StopRequested || !r.CreateAttempted || !observedNativeID(r.SessionID) ||
+		!observedNativeID(r.Claim.ID) || r.Claim.SessionID != r.SessionID ||
+		r.Claim.Secret != "" || r.Claim.ExpectedLastHeartbeat != "" ||
+		r.ClaimAttempted || r.ClaimObservation != nil || r.ClaimAcknowledged ||
+		r.ComputeAttempted || r.RuntimeConnected || r.Worker != (WorkerReceipt{}) ||
+		r.SandboxName != "" || r.SandboxUID != "" || r.WorkSecretName != "" ||
+		r.WorkSecretUID != "" || r.NetworkPolicyUID != "" || r.WorkspacePod != nil ||
+		len(r.PodRestarts) != 0 || len(r.PodToolRecovery) != 0 {
+		return false
+	}
+	for _, prior := range r.ClaimPollHistory {
+		if prior.ConfirmsEmptyQueue() {
+			continue
+		}
+		if !prior.ConfirmsRetiredWork() || prior.EnvironmentID != b.EnvironmentID ||
+			prior.SessionID == r.SessionID || prior.WorkID == r.Claim.ID {
+			return false
+		}
+	}
+	return true
+}
+
+// AlreadyRetiredPoll prevents a redelivery loop if the provider returns the
+// same terminal work again despite the reclaim threshold.
+func AlreadyRetiredPoll(history []PollObservation, incoming PollObservation) bool {
+	for _, prior := range history {
+		if prior.EnvironmentID == incoming.EnvironmentID && prior.WorkID == incoming.WorkID &&
+			prior.SessionID == incoming.SessionID && prior.ConfirmsRetiredWork() {
+			return true
+		}
+	}
+	return false
+}
+
 // HasClaimSecretEvidence reports whether the original poll authorizes this
 // execution to save and use its work secret. The secret travels separately.
 func HasClaimSecretEvidence(record Record) bool {
-	if record.Workflow.Binding.Provider != "anthropic" || !IsSelfHosted(record.Workflow.Binding) ||
+	if record.Workflow.Binding.Provider != "anthropic" || !UsesSandbox(record.Workflow.Binding) ||
 		!record.ClaimAttempted || record.Claim.ID == "" || record.StopRequested ||
 		(record.State != Claiming && record.State != Launching) || !ReceivedOwnedClaim(record) {
 		return false

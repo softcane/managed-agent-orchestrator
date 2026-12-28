@@ -87,7 +87,7 @@ tlc-path: check-tlc
 	@printf '%s\n' "$(abspath $(TLA_JAR))"
 
 test-formal: check-tlc
-	TLA_JAR="$(abspath $(TLA_JAR))" $(GO) test -tags=formal -race -count=1 -vet=all -v -run '^TestFormal' ./internal/temporalstate ./internal/task ./internal/coordination ./test/formal
+	TLA_JAR="$(abspath $(TLA_JAR))" $(GO) test -tags=formal -race -count=1 -vet=all -v -run '^TestFormal' ./internal/temporalstate ./internal/task ./internal/workflow ./internal/coordination ./test/formal
 
 .PHONY: replay-traces
 replay-traces: check-tlc

@@ -47,7 +47,7 @@ func TestDeadlineContractAdmissionRequiresTimeoutAndDoesNotAddDefaults(t *testin
 	t.Parallel()
 	store := &admissionStore{}
 	spec := task.Workflow{
-		Binding:     task.Binding{Mode: task.Hosted},
+		Binding:     task.Binding{Mode: task.ProviderHosted},
 		Policy:      &task.Policy{RequireIndependentReview: true},
 		OutputKinds: map[string]string{"answer": "text"},
 	}
@@ -109,7 +109,7 @@ func TestNamedRepositoriesPinRealGitCommitsAndReplayWithoutRemote(t *testing.T) 
 		commits[name] = git(dir, "rev-parse", "HEAD")
 		inputs[name] = task.RepositoryInput{URL: dir, Ref: "main", Access: task.RepositoryWrite}
 	}
-	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.SelfHosted}, Policy: &task.Policy{RequireIndependentReview: true}, OutputKinds: map[string]string{"answer": "text"}, Roles: []task.Role{{Name: "reviewer", ProfileName: "reviewer", OutputKinds: map[string]string{"verification": "text"}}}}
+	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.OrchestratorManaged}, Policy: &task.Policy{RequireIndependentReview: true}, OutputKinds: map[string]string{"answer": "text"}, Roles: []task.Role{{Name: "reviewer", ProfileName: "reviewer", OutputKinds: map[string]string{"verification": "text"}}}}
 	store := &admissionStore{}
 	service := &Service{store: store, catalog: admissionCatalog{spec: spec}, runtime: fixtureRuntime{}, Repositories: &repository.Resolver{LocalRoot: root}}
 	input := task.Input{Checkout: []string{"research"}, Workflow: "team", Text: "Compare and explain these projects", Repositories: inputs, WorkBoard: &task.WorkBoard{Repository: "research"}}
@@ -180,7 +180,7 @@ func (admissionRepositories) Resolve(_ context.Context, _ string, r task.Reposit
 }
 
 func TestReadOnlyRepositoriesDoNotRequireCredentialsCheckoutsOrReviewerRole(t *testing.T) {
-	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.Hosted}, Policy: &task.Policy{RequireIndependentReview: false}, OutputKinds: map[string]string{"answer": "text"}}
+	spec := task.Workflow{Timeout: time.Hour, Binding: task.Binding{Mode: task.ProviderHosted}, Policy: &task.Policy{RequireIndependentReview: false}, OutputKinds: map[string]string{"answer": "text"}}
 	repos := make(map[string]task.RepositoryInput)
 	for i := range 17 {
 		repos[fmt.Sprintf("reference-%d", i)] = task.RepositoryInput{URL: "https://github.com/acme/reference.git", Ref: "main", Access: task.RepositoryRead}

@@ -12,8 +12,8 @@ func (c *Client) Observe(ctx context.Context, req task.CreateRequest, sessionID 
 	if err != nil {
 		return task.Observation{}, err
 	}
-	observation := task.Observation{Connected: req.Workflow.Binding.Mode == task.Hosted, Failed: session.Status == "failed"}
-	if req.Workflow.Binding.Mode == task.SelfHosted {
+	observation := task.Observation{Connected: req.Workflow.Binding.Mode == task.ProviderHosted, Failed: session.Status == "failed"}
+	if task.NeedsExecutor(req.Workflow.Binding) {
 		started, err := c.hasStartedTurn(c.historyContext(ctx, req, "observe", sessionID), sessionID)
 		if err != nil {
 			return task.Observation{}, err
@@ -22,7 +22,7 @@ func (c *Client) Observe(ctx context.Context, req task.CreateRequest, sessionID 
 	}
 
 	return observation, nil
-
 }
 
 var _ task.TeamRuntime = (*Client)(nil)
+var _ task.CapabilityProvider = (*Client)(nil)

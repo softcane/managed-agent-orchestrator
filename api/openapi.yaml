@@ -858,6 +858,7 @@ components:
         attempt:
           type: integer
           format: int64
+        checkpoint: {$ref: '#/components/schemas/Checkpoint'}
         prior_executions:
           type: array
           items:
@@ -884,6 +885,7 @@ components:
           type: string
         mode:
           type: string
+          enum: [ProviderHosted, OrchestratorManaged, CustomerManaged]
         dependencies:
           type: array
           items:
@@ -1074,11 +1076,28 @@ components:
           type: string
           enum:
           - agent_reported
+    Checkpoint:
+      description: Saved before replacement. The destination is the approved Profile name. Result IDs identify accepted evidence under the original task.
+      type: object
+      additionalProperties: false
+      required: [from_execution, destination, assignment, deadline, remaining, unresolved]
+      properties:
+        from_execution: {type: string}
+        destination: {type: string}
+        assignment: {type: string}
+        deadline: {type: string, format: date-time}
+        result_ids: {type: array, maxItems: 20, items: {type: string}}
+        remaining: {type: string}
+        unresolved: {type: array, items: {type: string}}
     ExecutionRef:
       type: object
       additionalProperties: false
       required: [id, attempt]
       properties:
+        provider: {type: string}
+        profile_name: {type: string}
+        runtime_environment_id: {type: string}
+        checkpoint: {$ref: '#/components/schemas/Checkpoint'}
         create_failure: {$ref: '#/components/schemas/SessionCreateFailure'}
         resources_retained: {type: boolean}
         id: {type: string}

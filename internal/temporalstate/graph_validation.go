@@ -10,12 +10,29 @@ import (
 )
 
 func preservesWorkflowGraph(previous, next workflow.Record) bool {
-	if !preservesEntries(previous.Members, next.Members, func(member workflow.Member) string { return member.ID }, preservesMember) ||
+	if !preservesEntries(previous.Members, next.Members, func(member workflow.Member) string { return member.ID }, func(a, b workflow.Member) bool {
+		if a.ExecutionID != b.ExecutionID && a.Workflow.Fallback != nil && a.Attempt >= a.Workflow.Fallback.MaxAttempts {
+			return false
+		}
+		if a.ExecutionID != b.ExecutionID && a.PortableRecovery() {
+			if workflow.RecoveryBlock(previous, a) != "" {
+				return false
+			}
+			expected := workflow.PortableReplacement(previous, a)
+			return preservesReplacement(a, b) && b.Text == expected.Text && b.Continuation == expected.Continuation && reflect.DeepEqual(b.Checkpoint, expected.Checkpoint) && sameWorkflow(b.Workflow, expected.Workflow) && sameAssignment(a, b)
+		}
+		return preservesMember(a, b)
+	}) ||
 		!preservesEntries(previous.Results, next.Results, func(ref workflow.ResultRef) string { return ref.ID }, sameResultRef) ||
 		!preservesEntries(previous.Actions, next.Actions, func(action workflow.Action) string { return action.ID }, preservesAction) ||
 		!preservesEntries(previous.Deliveries, next.Deliveries, func(delivery workflow.Delivery) string { return delivery.ID }, preservesDelivery) ||
 		!preservesEntries(previous.Messages, next.Messages, func(message workflow.CallerMessage) string { return message.Key }, sameCallerMessage) {
 		return false
+	}
+	for _, member := range next.Members[len(previous.Members):] {
+		if !validDelegation(previous, member) {
+			return false
+		}
 	}
 	if !validReplyDispatches(previous, next) || !validMessageDispatches(previous, next) || !advancesMemberResults(previous, next) {
 		return false
@@ -27,6 +44,23 @@ func preservesWorkflowGraph(previous, next workflow.Record) bool {
 		return true
 	}
 	return slices.ContainsFunc(next.Results, func(ref workflow.ResultRef) bool { return ref.ID == next.LatestResultID })
+}
+
+// Delegation is the only way to append an assignment after admission. Check
+// its initial provider and recovery grants before they become immutable.
+func validDelegation(previous workflow.Record, member workflow.Member) bool {
+	binding, ok := previous.FrozenBindings[member.Role]
+	if !ok || member.Role != member.Workflow.Role || !reflect.DeepEqual(binding, member.Workflow.Binding) ||
+		member.Attempt != 1 || member.ExecutionID == "" || member.State != task.Accepted ||
+		member.Checkpoint != nil || len(member.PriorExecutions) != 0 {
+		return false
+	}
+	for _, role := range previous.Workflow.Roles {
+		if role.Name == member.Role {
+			return reflect.DeepEqual(role.Fallback, member.Workflow.Fallback)
+		}
+	}
+	return false
 }
 
 func preservesTransportRetirement(previous, next workflow.Record) bool {
@@ -102,17 +136,22 @@ func preservesEntries[T any](previous, next []T, id func(T) string, preserves fu
 	return true
 }
 
+func sameAssignment(a, b workflow.Member) bool {
+	return a.ID == b.ID && a.Role == b.Role && a.ParentMemberID == b.ParentMemberID && a.WorkKey == b.WorkKey && a.Depth == b.Depth && a.CreatedAt.Equal(b.CreatedAt) && slices.Equal(a.Dependencies, b.Dependencies)
+}
+
 func preservesMember(previous, next workflow.Member) bool {
-	logicalIdentity := previous.ID == next.ID && previous.Role == next.Role &&
-		previous.ParentMemberID == next.ParentMemberID && previous.WorkKey == next.WorkKey &&
-		previous.Text == next.Text && previous.Depth == next.Depth &&
-		previous.CreatedAt.Equal(next.CreatedAt) && slices.Equal(previous.Dependencies, next.Dependencies) &&
-		sameWorkflow(previous.Workflow, next.Workflow)
+	logicalIdentity := sameAssignment(previous, next) && previous.Text == next.Text && sameWorkflow(previous.Workflow, next.Workflow) && reflect.DeepEqual(previous.Checkpoint, next.Checkpoint)
 	if !logicalIdentity {
 		return false
 	}
 	if previous.ExecutionID != next.ExecutionID || previous.Attempt != next.Attempt {
 		return preservesReplacement(previous, next)
+	}
+	// Clearing a terminal recovery request would turn the next replacement
+	// into a local resume, bypassing checkpoint and shutdown validation.
+	if previous.Checkpoint == nil && previous.PortableRecovery() && !next.RecoveryRequested {
+		return false
 	}
 	return sameExecutionRefs(previous.PriorExecutions, next.PriorExecutions) && previous.Continuation == next.Continuation &&
 		preservesProjectedPoll(previous, next) &&
@@ -145,7 +184,7 @@ func preservesReplacement(previous, next workflow.Member) bool {
 		}
 	}
 	return reflect.DeepEqual(next.PriorExecutions[len(previous.PriorExecutions)], workflow.ExecutionRef{
-		ID: previous.ExecutionID, Attempt: previous.Attempt, ResourcesRetained: previous.ResourcesRetained,
+		Provider: previous.Workflow.Binding.Provider, ProfileName: previous.Workflow.Binding.ProfileName, RuntimeEnvironmentID: previous.RuntimeEnvironmentID, Checkpoint: previous.Checkpoint, ID: previous.ExecutionID, Attempt: previous.Attempt, ResourcesRetained: previous.ResourcesRetained,
 		SessionID: previous.SessionID, SandboxName: previous.SandboxName,
 		RecoveryCause: previous.RecoveryCause, ClaimObservation: previous.ClaimObservation, ClaimPollHistory: previous.ClaimPollHistory,
 		CreateFailure: previous.CreateFailure,
@@ -286,7 +325,11 @@ func preservesProjectedPoll(previous, next workflow.Member) bool {
 		return false
 	}
 	retired := false
-	for _, observation := range next.ClaimPollHistory[len(previous.ClaimPollHistory):] {
+	for i := len(previous.ClaimPollHistory); i < len(next.ClaimPollHistory); i++ {
+		observation := next.ClaimPollHistory[i]
+		if observation.ConfirmsRetiredWork() && task.AlreadyRetiredPoll(next.ClaimPollHistory[:i], observation) {
+			return false
+		}
 		if !observation.ConfirmsEmptyQueue() && !observation.ConfirmsRetiredWork() {
 			return false
 		}

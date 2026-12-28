@@ -12,7 +12,7 @@ import (
 func TestInspectionCancelsAndVerifiesRetainedSession(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.SelfHosted)
+	req := fixtureRequest(t, client, task.OrchestratorManaged)
 	req.Workflow.InspectionRetention = true
 	path := sessionsPath + "/" + fixtureSession
 	fixture.expect(
@@ -48,7 +48,7 @@ func TestInspectionCancelsAndVerifiesRetainedSession(t *testing.T) {
 func TestInspectionNeverDeletesExecutorOnlySession(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.SelfHosted)
+	req := fixtureRequest(t, client, task.OrchestratorManaged)
 	req.Workflow.InspectionRetention = true
 	session := fixtureSessionResponse(req, "requires_action")
 	session.RequiredActions = []itemResource{{Type: "environment_connection"}}

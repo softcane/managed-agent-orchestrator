@@ -21,12 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/softcane/managed-agent-orchestrator/internal/anthropic"
 	"github.com/softcane/managed-agent-orchestrator/internal/coordination"
 	"github.com/softcane/managed-agent-orchestrator/internal/durable"
 	"github.com/softcane/managed-agent-orchestrator/internal/httpapi"
-	"github.com/softcane/managed-agent-orchestrator/internal/openai"
-	"github.com/softcane/managed-agent-orchestrator/internal/provider"
 	"github.com/softcane/managed-agent-orchestrator/internal/repository"
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/temporalexec"
@@ -52,16 +49,21 @@ type fixture struct {
 	hideCreatedSession    atomic.Bool
 	sessionCreates        atomic.Int32
 	createGate            atomic.Pointer[replyGate]
+	claudeCreateGate      atomic.Pointer[replyGate]
 	pollGate              atomic.Pointer[replyGate]
 	polls                 atomic.Int32
 	sessionLookups        atomic.Int32
 	staleClaim            atomic.Pointer[task.PollObservation]
 	retiredSessionPresent atomic.Pointer[string]
+	deleteFault           atomic.Pointer[sessionDeleteFault]
+	rejectEventsPath      atomic.Pointer[string]
 	repositoryRoot        string
 	repositoryPaths       map[string]string
 	baseCommits           map[string]string
 	workspaces            string
 	workspace             *localWorkspace
+	disableSandbox        bool
+	externalWorker        task.ExternalWorker
 	api                   *httptest.Server
 	db                    *temporalstate.Client
 	records               *durable.Service
@@ -75,26 +77,53 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newExecutionFixture(t, false, nil)
+}
+
+func newExecutionFixture(t *testing.T, disableSandbox bool, externalWorker task.ExternalWorker) *fixture {
+	t.Helper()
 	if os.Getenv("TEMPORAL_ADDRESS") == "" {
 		t.Skip("run hack/test-integration.sh with this package")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	t.Cleanup(cancel)
 	ns := "journey-" + strings.ToLower(rand.Text()[:10])
-	f := &fixture{t: t, ctx: ctx, namespace: ns, evidence: os.Getenv("TEMPORAL_EVIDENCE_DIR")}
+	f := &fixture{
+		t: t, ctx: ctx, namespace: ns, evidence: os.Getenv("TEMPORAL_EVIDENCE_DIR"),
+		disableSandbox: disableSandbox, externalWorker: externalWorker,
+	}
 	if f.evidence == "" {
 		f.evidence = t.TempDir()
 	}
 	must(t, os.MkdirAll(f.evidence, 0700))
-	f.repositoryRoot = t.TempDir()
-	f.workspaces = t.TempDir()
-	f.repositoryPaths = make(map[string]string)
-	f.baseCommits = make(map[string]string)
-	f.seedRepository("calculator", "1")
-	f.seedRepository("formatter", "2")
+	if !disableSandbox {
+		f.repositoryRoot = t.TempDir()
+		f.workspaces = t.TempDir()
+		f.repositoryPaths = make(map[string]string)
+		f.baseCommits = make(map[string]string)
+		f.seedRepository("calculator", "1")
+		f.seedRepository("formatter", "2")
+	}
 	f.catalog = fixtureCatalog{namespace: ns, claudeEnvironment: "fixture_self_hosted_" + ns}
 	providerFixture := &sim.Simulator{EnvironmentID: f.catalog.claudeEnvironment}
 	f.provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if path := f.rejectEventsPath.Load(); path != nil && r.Method == http.MethodPost && r.URL.Path == *path {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if fault := f.deleteFault.Load(); fault != nil && r.Method == http.MethodDelete && r.URL.Path == fault.path {
+			fault.attempts.Add(1)
+			if fault.enabled.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/sessions" {
+			if gate := f.claudeCreateGate.Swap(nil); gate != nil {
+				gate.delay(w, r, providerFixture)
+				return
+			}
+		}
 		if r.URL.Path == "/v1/agents/sessions" {
 			switch r.Method {
 			case http.MethodPost:
@@ -154,9 +183,11 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+func journeyKey() [32]byte { return sha256.Sum256([]byte("durable journey fixture key")) }
+
 func (f *fixture) connect() {
 	t, ctx, ns := f.t, f.ctx, f.namespace
-	key := sha256.Sum256([]byte("durable journey fixture key"))
+	key := journeyKey()
 	codec, err := temporalpayload.New(key[:], filepath.Join(f.evidence, ns, "artifacts"))
 	must(t, err)
 	f.converter = codec
@@ -190,25 +221,27 @@ func (f *fixture) restart() {
 	f.db = temporalstate.NewClient(f.temporal, temporalstate.Config{DataConverter: f.converter, Namespace: f.namespace, TaskQueue: f.workerOptions.TaskQueue, WorkflowName: temporalexec.TaskWorkflowName, Archive: f.archive, Input: func(state *temporalstate.State) any {
 		return temporalexec.TaskInput{State: state, Namespace: f.namespace, TaskID: state.Graph.ID, ActivityQueue: f.workerOptions.ActivityQueue, PollInterval: 100 * time.Millisecond, RolloverAfter: 12}
 	}})
-	primary, err := openai.New(openai.Config{BaseURL: f.provider.URL, Account: "primary", APIKey: sim.OpenAIKey, HTTPClient: f.provider.Client()})
-	must(f.t, err)
-	review, err := openai.New(openai.Config{BaseURL: f.provider.URL, Account: "review", APIKey: sim.OpenAIKey + "-review", HTTPClient: f.provider.Client()})
-	must(f.t, err)
-	claude, err := anthropic.New(anthropic.Config{BaseURL: f.provider.URL, Account: "claude", APIKey: sim.ClaudeKey, HTTPClient: f.provider.Client(), EnvironmentKeys: map[string]string{f.catalog.claudeEnvironment: sim.ClaudeEnvironmentKey, f.catalog.claudeEnvironment + "_standby": sim.ClaudeStandbyKey}})
-	must(f.t, err)
-	registry, err := provider.New([]provider.Account{{Provider: "openai", Name: "primary", Runtime: primary}, {Provider: "openai", Name: "review", Runtime: review}, {Provider: "anthropic", Name: "claude", Runtime: claude}})
-	must(f.t, err)
+	registry := newProviderRegistry(f.t, f.provider.URL, f.provider.Client(), f.catalog.claudeEnvironment)
 	service, err := workflow.NewService(f.db.Workflows(), f.catalog, registry)
 	must(f.t, err)
-	resolver := &repository.Resolver{LocalRoot: f.repositoryRoot}
-	service.Repositories = resolver
+	service.DisableSandbox = f.disableSandbox
+	service.ExternalWorker = f.externalWorker
 	f.service = service
 	f.records, err = durable.NewService(f.db.Durable())
 	must(f.t, err)
-	f.workspace = &localWorkspace{root: f.workspaces, provider: f.provider, verificationConflicts: make(chan string, 16)}
-	f.engine, err = workflow.NewEngine(f.db.Workflows(), f.db, registry, f.workspace)
+	var compute task.Compute
+	tools := &coordination.Tools{Records: f.records, Graphs: f.db.Workflows(), Executions: f.db}
+	if !f.disableSandbox {
+		f.workspace = &localWorkspace{root: f.workspaces, provider: f.provider, verificationConflicts: make(chan string, 16)}
+		compute = f.workspace
+		tools.Workspace = f.workspace
+		resolver := &repository.Resolver{LocalRoot: f.repositoryRoot}
+		service.Repositories = resolver
+		tools.Repositories = resolver
+	}
+	f.engine, err = workflow.NewEngine(f.db.Workflows(), f.db, registry, compute)
 	must(f.t, err)
-	tools := &coordination.Tools{Records: f.records, Graphs: f.db.Workflows(), Executions: f.db, Workspace: f.workspace, Repositories: resolver}
+	f.engine.SetExternalWorker(f.externalWorker)
 	f.engine.Tools = tools
 	f.engine.Authority = f.records
 	handler, err := httpapi.NewDurable(service, f.records, httpapi.DurableConfig{Namespace: f.namespace})
@@ -412,18 +445,6 @@ func (f *fixture) request(server *httptest.Server, method, path, key string, pay
 	}
 	return result
 }
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-func decode[T any](t *testing.T, data []byte) T {
-	t.Helper()
-	var value T
-	must(t, json.Unmarshal(data, &value))
-	return value
-}
 
 // localWorkspace supplies only the compute identity and startup gate. The
 // production backend and helper run real Git in these separately owned roots.
@@ -432,6 +453,7 @@ type localWorkspace struct {
 	provider              *httptest.Server
 	verificationConflicts chan string
 	dirtyAfterNativeStop  atomic.Pointer[string]
+	failedExecution       atomic.Pointer[string]
 	releases              atomic.Int32
 }
 
@@ -443,6 +465,9 @@ func (w *localWorkspace) released(execution string) bool {
 	return err == nil
 }
 func (w *localWorkspace) Ensure(_ context.Context, r task.Record) (task.SandboxObservation, error) {
+	if failed := w.failedExecution.Load(); failed != nil && *failed == r.ID {
+		return task.SandboxObservation{Name: r.ID, UID: r.ID, FailedPod: &task.FailedPod{Name: r.ID, UID: r.ID}, Pod: &task.PodIdentity{Name: r.ID, UID: r.ID}}, nil
+	}
 	if err := os.MkdirAll(w.directory(r.ID), 0700); err != nil {
 		return task.SandboxObservation{}, err
 	}
@@ -507,7 +532,13 @@ func (w *localWorkspace) CurrentCommit(ctx context.Context, r task.Record, alias
 type fixtureCatalog struct{ namespace, claudeEnvironment string }
 
 func (c fixtureCatalog) Resolve(_ context.Context, namespace, name string) (task.Workflow, error) {
-	if namespace != c.namespace || (name != "repository-team" && name != "pooled-team") {
+	if namespace != c.namespace {
+		return task.Workflow{}, task.ErrNotFound
+	}
+	if spec, found := c.researchWorkflow(namespace, name); found {
+		return spec, nil
+	}
+	if name != "repository-team" && name != "pooled-team" {
 		return task.Workflow{}, task.ErrNotFound
 	}
 	coordinator, _ := c.ResolveProfile(context.Background(), namespace, "coordinator")
@@ -533,13 +564,12 @@ func (c fixtureCatalog) ResolveProfile(_ context.Context, namespace, name string
 	if namespace != c.namespace {
 		return task.Binding{}, task.ErrNotFound
 	}
-	b := task.Binding{Mode: task.SelfHosted, ProfileName: name, ProfileUID: "fixture-" + name, ProfileGeneration: 1}
+	b := task.Binding{Mode: task.OrchestratorManaged, ProfileName: name, ProfileUID: "fixture-" + name, ProfileGeneration: 1}
 	switch name {
 	case "coordinator":
 		b.Provider = "openai"
 		b.Account = "primary"
 		b.AgentID = "openai_coordinator"
-		b.EnvironmentID = "template_coordinator"
 	case "worker", "pooled-worker":
 		b.Provider = "anthropic"
 		b.Account = "claude"
@@ -549,7 +579,15 @@ func (c fixtureCatalog) ResolveProfile(_ context.Context, namespace, name string
 		b.Provider = "openai"
 		b.Account = "review"
 		b.AgentID = "openai_reviewer"
-		b.EnvironmentID = "template_reviewer"
+	case "hosted-openai":
+		b.Mode, b.Provider, b.Account = task.ProviderHosted, "openai", "primary"
+		b.AgentID, b.EnvironmentID = "openai_researcher", "template_researcher"
+	case "hosted-claude":
+		b.Mode, b.Provider, b.Account = task.ProviderHosted, "anthropic", "claude"
+		b.AgentID, b.EnvironmentID = "claude_researcher", "fixture_cloud"
+	case "external-openai":
+		b.Mode, b.Provider, b.Account = task.CustomerManaged, "openai", "primary"
+		b.AgentID, b.WorkingDirectory = "openai_researcher", "/fixture"
 	default:
 		return task.Binding{}, task.ErrNotFound
 	}

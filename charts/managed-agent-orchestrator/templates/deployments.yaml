@@ -44,6 +44,12 @@ spec:
             - --listen=0.0.0.0:8080
             - --allow-non-loopback
             - --enable-provider-execution
+            {{- if .Values.sandbox.enabled }}
+            - --enable-sandbox
+            {{- end }}
+            {{- with $worker.externalWorkerURL }}
+            - {{ printf "--external-worker-url=%s" . | quote }}
+            {{- end }}
             - --namespace=$(MAO_NAMESPACE)
             - --temporal-address=$(MAO_TEMPORAL_ADDRESS)
             - --temporal-namespace=$(MAO_TEMPORAL_NAMESPACE)

@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -10,9 +11,16 @@ import (
 
 func callTurn(callID string) string { return "turn_" + callID }
 
+const executionTurn = "turn_fixture_execution"
+
 func (s *Simulator) openAI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1/agents/")
 	token := r.Header.Get("Authorization")
+	if r.Method == http.MethodDelete && path != "sessions" && !strings.HasPrefix(path, "sessions/") {
+		s.stats.ReusableDeletes++
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if id, ok := strings.CutPrefix(path, "environments/templates/"); ok && r.Method == http.MethodGet {
 		if !validAccount(token, id) {
 			w.WriteHeader(http.StatusForbidden)
@@ -43,6 +51,7 @@ func (s *Simulator) openAI(w http.ResponseWriter, r *http.Request) {
 			Metadata    map[string]string `json:"metadata"`
 			Input       string            `json:"input"`
 			Override    map[string]any    `json:"agent"`
+			Review      string            `json:"review"`
 		}
 		if r.Method != http.MethodPost || !readJSON(w, r, &request) {
 			return
@@ -52,13 +61,13 @@ func (s *Simulator) openAI(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		request.Environment["id"] = "provider_environment"
+		request.Environment["id"] = fmt.Sprintf("provider_environment_%03d", s.stats.Creates+1)
 		if request.Environment["type"] == "self_hosted" {
 			request.Environment["remote_url"] = "wss://fixture-relay.invalid/exec"
 		}
 		s.create(w, "openai", request.Agent, request.Input, request.Metadata, map[string]any{
 			"object": "agent.session", "status": "idle", "environment": request.Environment,
-			"agent": map[string]any{"id": request.Agent}, "metadata": request.Metadata,
+			"agent": map[string]any{"id": request.Agent}, "metadata": request.Metadata, "review": request.Review,
 		})
 		return
 	}
@@ -88,6 +97,10 @@ func (s *Simulator) openAI(w http.ResponseWriter, r *http.Request) {
 		session.resource["required_actions"] = pending
 		writeJSON(w, session.resource)
 	case "DELETE ":
+		if session.turns[executionTurn] == "in_progress" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
 		s.close(w, session)
 	case "GET items":
 		openAIPage(w, r, session.items)
@@ -106,7 +119,7 @@ func (s *Simulator) openAI(w http.ResponseWriter, r *http.Request) {
 
 func handleTurn(w http.ResponseWriter, r *http.Request, session *Session, path string) {
 	turnID, endpoint, _ := strings.Cut(path, "/")
-	if !session.turns[turnID] {
+	if session.turns[turnID] == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -127,7 +140,7 @@ func handleTurn(w http.ResponseWriter, r *http.Request, session *Session, path s
 }
 
 func turnResource(session *Session, id string) map[string]any {
-	return map[string]any{"id": id, "session_id": session.ID, "status": "completed", "started_at": 42}
+	return map[string]any{"id": id, "session_id": session.ID, "status": session.turns[id], "started_at": 42}
 }
 
 func openAIPage(w http.ResponseWriter, r *http.Request, records []map[string]any) {
@@ -195,11 +208,11 @@ func (s *Simulator) openAIEvents(w http.ResponseWriter, r *http.Request, session
 		text, _ := event.Input[0].Content[0]["text"].(string)
 		session.Messages = append(session.Messages, text)
 		turn := "turn_message_" + nextItem(session)
-		session.turns[turn] = true
+		session.turns[turn] = "completed"
 		item["turn_id"] = turn
 		item["type"], item["role"], item["content"] = "message", "user", event.Input[0].Content
 	case "agent.session.input.tool_result":
-		if event.CallID == "" || event.TurnID != callTurn(event.CallID) || !session.turns[event.TurnID] {
+		if event.CallID == "" || event.TurnID != callTurn(event.CallID) || session.turns[event.TurnID] == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -215,6 +228,16 @@ func (s *Simulator) openAIEvents(w http.ResponseWriter, r *http.Request, session
 		} else {
 			item["status"], item["error"] = "failed", event.Error
 		}
+	case "agent.session.input.cancel":
+		if r.Header.Get("Idempotency-Key") == "" || session.turns[executionTurn] != "in_progress" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		s.stats.Cancels++
+		session.turns[executionTurn] = "cancelled"
+		session.resource["status"] = "idle"
+		w.WriteHeader(http.StatusOK)
+		return
 	default:
 		w.WriteHeader(http.StatusBadRequest)
 		return

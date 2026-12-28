@@ -29,6 +29,8 @@ for archive in charts + installs:
             names.append(member.name)
         required = ('/Chart.yaml', '/values.schema.json', '/templates/deployments.yaml') if archive in charts else (
             '/config/dependencies/controllers.json', '/hack/install-controllers.sh', '/docs/helm-installation.md',
+            '/docs/external-worker.md', '/config/rbac/sandbox.yaml',
+            '/docs/recovery.md', '/config/research/catalog.yaml', '/config/research/task.json',
             '/config/first-task/catalog.yaml', '/config/first-task/providers.json',
             '/config/first-task/task.json', '/config/first-task/render.sh',
             '/docs/mixed-provider-quickstart.md', '/config/mixed-provider/catalog.yaml',
@@ -36,7 +38,13 @@ for archive in charts + installs:
             '/config/mixed-provider/workflow.yaml', '/config/mixed-provider/task.json',
             '/config/mixed-provider/fixture/README.md', '/config/mixed-provider/fixture/data.csv',
             '/config/mixed-provider/fixture/check.sh',
+            '/config/crd/bases/orchestration.softcane.io_profiles.yaml',
             '/config/crd/bases/orchestration.softcane.io_workflowtemplates.yaml')
+        if archive in installs:
+            expected_crds = {'orchestration.softcane.io_profiles.yaml', 'orchestration.softcane.io_workflowtemplates.yaml'}
+            bundled_crds = {PurePosixPath(name).name for name in names if '/config/crd/bases/' in name}
+            if bundled_crds != expected_crds:
+                raise SystemExit('Installation bundle must contain exactly the Profile and WorkflowTemplate CRDs')
         for member in tar.getmembers():
             if member.isfile() and member.name.endswith('.md'):
                 text = tar.extractfile(member).read().decode()

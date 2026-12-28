@@ -4,10 +4,16 @@ set -euo pipefail
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 if [[ $# -lt 3 ]]; then
-  die "Usage: $0 CONTEXT NAMESPACE STORAGE_CLASS [SANDBOX_TEMPLATE ...]"
+  die "Usage: $0 CONTEXT NAMESPACE STORAGE_CLASS [--enable-sandbox] [SANDBOX_TEMPLATE ...]"
 fi
 context=$1 namespace=$2 storage_class=$3
 shift 3
+enable_sandbox=false
+if [[ ${1:-} == --enable-sandbox ]]; then
+  enable_sandbox=true
+  shift
+fi
+if [[ $# -gt 0 ]]; then enable_sandbox=true; fi
 [[ -n "$context" && -n "$namespace" && -n "$storage_class" ]] ||
   die "Specify an explicit Kubernetes context, namespace, and StorageClass."
 kube=(kubectl --context "$context" --namespace "$namespace" --request-timeout=15s)
@@ -45,23 +51,28 @@ check_access() {
     die "ServiceAccount permission could not be confirmed for $1 $2. Check the Role, binding and preflight caller impersonation access."
 }
 
-for resource in sandboxtemplates.extensions.agents.x-k8s.io sandboxes.agents.x-k8s.io \
-  {agents,environments,profiles,workflowtemplates}.orchestration.softcane.io; do
+for resource in {profiles,workflowtemplates}.orchestration.softcane.io; do
   "${kube[@]}" get "$resource" --chunk-size=1 -o name >/dev/null 2>&1 || die "Cannot list $resource. Check the required API and preflight caller access."
   check_access get "$resource"
 done
-for verb in create delete; do
-  for resource in sandboxes.agents.x-k8s.io networkpolicies.networking.k8s.io secrets; do
-    check_access "$verb" "$resource"
+if [[ "$enable_sandbox" == true ]]; then
+  for resource in sandboxtemplates.extensions.agents.x-k8s.io sandboxes.agents.x-k8s.io; do
+    "${kube[@]}" get "$resource" --chunk-size=1 -o name >/dev/null 2>&1 || die "Cannot list $resource. Check the required API and preflight caller access."
+    check_access get "$resource"
   done
-done
-for resource in pods secrets persistentvolumeclaims networkpolicies.networking.k8s.io; do
-  check_access get "$resource"
-done
-check_access list pods
-check_access delete pods
-"${kube[@]}" auth can-i create pods --subresource exec --as "$account" --quiet 2>/dev/null ||
-  die "ServiceAccount pods/exec permission could not be confirmed."
+  for verb in create delete; do
+    for resource in sandboxes.agents.x-k8s.io networkpolicies.networking.k8s.io secrets; do
+      check_access "$verb" "$resource"
+    done
+  done
+  for resource in pods secrets persistentvolumeclaims networkpolicies.networking.k8s.io; do
+    check_access get "$resource"
+  done
+  check_access list pods
+  check_access delete pods
+  "${kube[@]}" auth can-i create pods --subresource exec --as "$account" --quiet 2>/dev/null ||
+    die "ServiceAccount pods/exec permission could not be confirmed."
+fi
 
 for template in "$@"; do
   image=$("${kube[@]}" get sandboxtemplates.extensions.agents.x-k8s.io "$template" -o json 2>/dev/null | jq -er '
@@ -93,14 +104,14 @@ if [[ -n "${MAO_PREFLIGHT_BUILD:-}" ]]; then
   "${kube[@]}" rollout status "deployment/mao-$build" --timeout=15s >/dev/null 2>&1 ||
     die "Deployment is not ready."
   jq -e '.status.phase == "Bound"' <<<"$claim" >/dev/null || die "mao-data PVC is not Bound."
-  "${kube[@]}" exec "deployment/mao-$build" -c orchestrator -- /bin/sh -ec '
-    test "$(id -u)" = 65532
-    probe=$(mktemp /var/lib/mao/artifacts/.preflight.XXXXXX)
-    trap "rm -f \"\$probe\" \"\$probe.link\"" EXIT
-    printf "%s\n" preflight >"$probe"
-    ln "$probe" "$probe.link"
-    test "$(cat "$probe.link")" = preflight
-  ' >/dev/null 2>&1 || die "Orchestrator UID 65532 could not write, hard-link and read files in the artifact directory."
+  # The worker readiness probe performs the artifact write, hard-link and read
+  # using its own process identity. Checking rollout needs no Pod exec access.
+  if ! "${kube[@]}" get "deployment/mao-$build" -o json | jq -e --argjson enabled "$enable_sandbox" '
+    any(.spec.template.spec.containers[] | select(.name == "orchestrator") | .args[]?;
+      . == "--enable-sandbox" or . == "--enable-sandbox=true") == $enabled
+  ' >/dev/null; then
+    die "Deployment Sandbox flag differs from the preflight mode."
+  fi
 fi
 
 printf '%s\n' "Preflight checks passed for namespace $namespace."

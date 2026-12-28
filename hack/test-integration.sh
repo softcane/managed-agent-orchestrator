@@ -49,5 +49,15 @@ for ((attempt=0; attempt<60; attempt++)); do
 done
 [[ "$ready" == true ]] || { printf '%s\n' 'Temporal startup timed out.' >&2; exit 1; }
 printf '%s\n' 'Real disposable Temporal development server and local Git remotes. Providers and compute are simulated.' > "$evidence/scope.txt"
-if [[ "$#" == 0 ]]; then set -- go test -count=1 -race -tags=integration ./internal/temporalexec ./internal/temporalstate ./test/durablejourney -v; fi
-"$@" 2>&1 | tee "$evidence/test.log"
+if [[ "$#" != 0 ]]; then
+  "$@" 2>&1 | tee "$evidence/test.log"
+  exit 0
+fi
+go test -count=1 -race -tags=integration ./internal/temporalexec ./internal/temporalstate ./test/durablejourney -v 2>&1 | tee "$evidence/test.log"
+
+# A fresh process must serve saved evidence even after the development server exits.
+kill "$server_pid"
+wait "$server_pid" || true
+server_pid=""
+unset TEMPORAL_ADDRESS
+go test -count=1 -race -tags=integration,restore ./test/durablejourney -run '^TestRestoreArchivedTask$' -v 2>&1 | tee "$evidence/restore.log"

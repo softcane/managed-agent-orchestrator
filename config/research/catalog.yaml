@@ -1,0 +1,41 @@
+# Replace the four example IDs with resources from the corresponding accounts.
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: hosted-openai}
+spec:
+  provider: OpenAI
+  account: openai-research
+  agentID: agent_example
+  environmentID: envtpl_example
+  mode: ProviderHosted
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: Profile
+metadata: {name: hosted-claude}
+spec:
+  provider: Anthropic
+  account: claude-research
+  agentID: agent_claude_example
+  environmentID: env_example
+  mode: ProviderHosted
+---
+apiVersion: orchestration.softcane.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: research}
+spec:
+  timeout: 15m
+  reviewRequired: false
+  coordinator:
+    profileRef: {name: hosted-openai}
+    instructions: >-
+      Save a plan with workflow_plan. Before analysis, save the facts needed for
+      the comparison in the brief output with workflow_result and complete_task
+      false. On recovery read that brief via workflow_read_result. Compare the
+      two figures, explain the difference and save the final brief with
+      complete_task true. Do not fetch additional data.
+    outputKinds: {brief: Text}
+    fallback:
+      profileRef: {name: hosted-claude}
+      maxAttempts: 2
+      allow: [Results]
+      resultNames: [brief]

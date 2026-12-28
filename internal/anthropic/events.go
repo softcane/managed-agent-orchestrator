@@ -86,7 +86,7 @@ func (c *Client) Observe(ctx context.Context, req task.CreateRequest, sessionID 
 		return task.Observation{}, err
 	}
 	observation := task.Observation{Failed: session.Status == "terminated"}
-	if task.IsSelfHosted(req.Workflow.Binding) {
+	if task.UsesSandbox(req.Workflow.Binding) {
 		if claim.SessionID != sessionID {
 			return task.Observation{}, fmt.Errorf("%w: anthropic work and session identities differ", task.ErrInvalid)
 		}
@@ -145,4 +145,6 @@ func (c *Client) sendEvent(ctx context.Context, sessionID string, event eventReq
 	return response.Data[0], nil
 }
 
-var _ task.Runtime = (*Client)(nil)
+var _ task.TeamRuntime = (*Client)(nil)
+var _ task.QueueRuntime = (*Client)(nil)
+var _ task.CapabilityProvider = (*Client)(nil)

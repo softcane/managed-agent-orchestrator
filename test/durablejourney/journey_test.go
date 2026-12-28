@@ -294,6 +294,32 @@ func TestDurableHTTPJourney(t *testing.T) {
 	}
 	// Final evidence must be archived before Temporal closes the parent.
 	must(t, f.temporal.GetWorkflow(f.ctx, workflowID, "").Get(f.ctx, nil))
+	replayed := f.replayTaskHistory(workflowID, initialRunID)
+	// Deleting this owned, closed execution simulates expired Temporal retention.
+	_, err = f.temporal.WorkflowService().DeleteWorkflowExecution(f.ctx, &workflowservice.DeleteWorkflowExecutionRequest{Namespace: "default", WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: workflowID}})
+	must(t, err)
+	f.until("closed history removed", func() bool {
+		_, err := f.temporal.DescribeWorkflow(f.ctx, workflowID, "")
+		return err != nil
+	})
+	if !bytes.Equal(originalResult, f.taskRequest(http.MethodGet, "/"+id+"/results/"+workerResult, "", nil, http.StatusOK)) {
+		t.Fatal("archived original result changed")
+	}
+	if !bytes.Equal(original, f.taskRequest(http.MethodPost, "", "submission", submit, http.StatusAccepted)) {
+		t.Fatal("post-retention retry changed original receipt")
+	}
+	f.taskRequest(http.MethodPost, "", "submission", map[string]any{"checkout": []string{}, "workflow": "repository-team", "goal": "different"}, http.StatusConflict)
+	summary := map[string]any{"scope": "real Temporal and encrypted artifacts, public HTTP API, scripted OpenAI/Anthropic HTTP simulators; local compute fixture and real bare Git remotes", "task": finalState, "cancelled_task": f.status(cancelID), "stats": f.stats(), "worker_api_store_restart": true, "pause_resume_replacements": true, "dirty_pause_superseded_without_losing_changes": true, "original_submission_receipt": json.RawMessage(original), "original_result": json.RawMessage(originalResult), "pinned_commits": f.baseCommits, "pushed_commits": pushed, "upstream_tips": upstream, "temporal_workflow_id": status.TemporalWorkflowID, "temporal_state_query_verified": true, "deadline_preserved": true, "dependency_and_optional_role_evidence": true, "replayed_runs": replayed, "post_retention_results_and_idempotency": true}
+	data, err := json.MarshalIndent(summary, "", "  ")
+	must(t, err)
+	path := filepath.Join(f.evidence, "durable-http-journey.json")
+	must(t, os.WriteFile(path, data, 0600))
+	t.Logf("durable public HTTP journey passed; evidence %s", path)
+}
+
+func (f *fixture) replayTaskHistory(workflowID, initialRunID string) int {
+	t := f.t
+	t.Helper()
 	replayer, err := temporalworker.NewWorkflowReplayerWithOptions(temporalworker.WorkflowReplayerOptions{DataConverter: f.converter})
 	must(t, err)
 	replayer.RegisterWorkflowWithOptions(temporalexec.TaskWorkflow, temporalworkflow.RegisterOptions{Name: temporalexec.TaskWorkflowName})
@@ -319,26 +345,7 @@ func TestDurableHTTPJourney(t *testing.T) {
 	if replayed < 2 {
 		t.Fatal("journey did not exercise Continue-As-New replay")
 	}
-	// Deleting this owned, closed execution simulates expired Temporal retention.
-	_, err = f.temporal.WorkflowService().DeleteWorkflowExecution(f.ctx, &workflowservice.DeleteWorkflowExecutionRequest{Namespace: "default", WorkflowExecution: &commonpb.WorkflowExecution{WorkflowId: workflowID}})
-	must(t, err)
-	f.until("closed history removed", func() bool {
-		_, err := f.temporal.DescribeWorkflow(f.ctx, workflowID, "")
-		return err != nil
-	})
-	if !bytes.Equal(originalResult, f.taskRequest(http.MethodGet, "/"+id+"/results/"+workerResult, "", nil, http.StatusOK)) {
-		t.Fatal("archived original result changed")
-	}
-	if !bytes.Equal(original, f.taskRequest(http.MethodPost, "", "submission", submit, http.StatusAccepted)) {
-		t.Fatal("post-retention retry changed original receipt")
-	}
-	f.taskRequest(http.MethodPost, "", "submission", map[string]any{"checkout": []string{}, "workflow": "repository-team", "goal": "different"}, http.StatusConflict)
-	summary := map[string]any{"scope": "real Temporal and encrypted artifacts, public HTTP API, scripted OpenAI/Anthropic HTTP simulators; local compute fixture and real bare Git remotes", "task": finalState, "cancelled_task": f.status(cancelID), "stats": f.stats(), "worker_api_store_restart": true, "pause_resume_replacements": true, "dirty_pause_superseded_without_losing_changes": true, "original_submission_receipt": json.RawMessage(original), "original_result": json.RawMessage(originalResult), "pinned_commits": f.baseCommits, "pushed_commits": pushed, "upstream_tips": upstream, "temporal_workflow_id": status.TemporalWorkflowID, "temporal_state_query_verified": true, "deadline_preserved": true, "dependency_and_optional_role_evidence": true, "replayed_runs": replayed, "post_retention_results_and_idempotency": true}
-	data, err := json.MarshalIndent(summary, "", "  ")
-	must(t, err)
-	path := filepath.Join(f.evidence, "durable-http-journey.json")
-	must(t, os.WriteFile(path, data, 0600))
-	t.Logf("durable public HTTP journey passed; evidence %s", path)
+	return replayed
 }
 
 func (f *fixture) commandState(id, requestID string) string {

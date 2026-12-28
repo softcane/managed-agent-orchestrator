@@ -338,7 +338,7 @@ func (s *Client) Save(ctx context.Context, r task.Record, rev int64) (task.Recor
 	if secret != "" && s.config.DataConverter == nil {
 		return task.Record{}, task.ErrUnavailable
 	}
-	if r.Workflow.Binding.Provider == "anthropic" && task.IsSelfHosted(r.Workflow.Binding) && !r.StopRequested && r.State != task.Closed {
+	if r.Workflow.Binding.Provider == "anthropic" && task.UsesSandbox(r.Workflow.Binding) && !r.StopRequested && r.State != task.Closed {
 		old, err := s.Get(ctx, r.Namespace, r.ID)
 		if err != nil {
 			return task.Record{}, err

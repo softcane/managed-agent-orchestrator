@@ -10,6 +10,11 @@ func nextItem(session *Session) string { return strconv.Itoa(len(session.items) 
 
 func (s *Simulator) claude(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/v1/")
+	if r.Method == http.MethodDelete && (strings.HasPrefix(path, "agents/") || strings.HasPrefix(path, "environments/")) {
+		s.stats.ReusableDeletes++
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if id, ok := strings.CutPrefix(path, "agents/"); ok && r.Method == http.MethodGet {
 		writeJSON(w, map[string]any{"id": id, "type": "agent", "version": 7, "tools": []any{}})
 		return
@@ -64,6 +69,10 @@ func (s *Simulator) claude(w http.ResponseWriter, r *http.Request) {
 	case "GET ":
 		writeJSON(w, session.resource)
 	case "DELETE ":
+		if session.activeRun != "" {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
 		s.close(w, session)
 	case "GET events":
 		page(w, session.items)
@@ -86,15 +95,30 @@ func (s *Simulator) claudeEvents(w http.ResponseWriter, r *http.Request, session
 	if !readJSON(w, r, &input) {
 		return
 	}
-	if len(input.Events) != 1 || len(input.Events[0].Content) != 1 {
+	if len(input.Events) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	event := input.Events[0]
-	text, _ := event.Content[0]["text"].(string)
 	item := map[string]any{
 		"id": "event_fixture_" + nextItem(session), "type": event.Type, "content": event.Content,
 	}
+	if event.Type == "user.interrupt" {
+		if len(event.Content) != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		s.stats.Interrupts++
+		session.items = append(session.items, item)
+		session.claudeStatus("idle")
+		page(w, []map[string]any{item})
+		return
+	}
+	if len(event.Content) != 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	text, _ := event.Content[0]["text"].(string)
 	switch event.Type {
 	case "user.message":
 		s.stats.Sends++
@@ -114,4 +138,21 @@ func (s *Simulator) claudeEvents(w http.ResponseWriter, r *http.Request, session
 	}
 	session.items = append(session.items, item)
 	page(w, []map[string]any{item})
+}
+
+func (s *Session) claudeStatus(status string) {
+	if status != "running" && s.activeRun != "" {
+		s.workflowRunEvent("workflow_run.status_ended")
+		s.activeRun = ""
+	}
+	s.resource["status"] = status
+	s.items = append(s.items, map[string]any{
+		"id": "event_fixture_" + nextItem(s), "type": "session.status_" + status,
+	})
+}
+
+func (s *Session) workflowRunEvent(eventType string) {
+	s.items = append(s.items, map[string]any{
+		"id": "event_fixture_" + nextItem(s), "type": eventType, "workflow_run_id": s.activeRun,
+	})
 }

@@ -32,7 +32,7 @@ func (s *temporalExecutionStore) Create(_ context.Context, r task.Record) (task.
 }
 
 func temporalRecord() Record {
-	return Record{ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "running", WorkRevision: 1, Deadline: time.Now().Add(time.Hour), Workflow: task.Workflow{Timeout: time.Hour}, Members: []Member{{ID: "lead", ExecutionID: executionID("lead", 1), Attempt: 1, Role: "coordinator", State: task.Accepted, Workflow: task.Workflow{Binding: task.Binding{Mode: task.SelfHosted}}}}}
+	return Record{ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "running", WorkRevision: 1, Deadline: time.Now().Add(time.Hour), Workflow: task.Workflow{Timeout: time.Hour}, Members: []Member{{ID: "lead", ExecutionID: executionID("lead", 1), Attempt: 1, Role: "coordinator", State: task.Accepted, Workflow: task.Workflow{Binding: task.Binding{Mode: task.OrchestratorManaged}}}}}
 }
 
 func TestHoldRecoveryIsFencedMetadataAndPreservesEvidence(t *testing.T) {
@@ -286,7 +286,7 @@ func TestClosedAttemptRetainsSavedResultWithoutClaimingNativeReply(t *testing.T)
 	m.SessionID = "session"
 	m.ResultID = "saved-result"
 	m.Outcome = "success"
-	m.Workflow.Binding.Mode = task.Hosted
+	m.Workflow.Binding.Mode = task.ProviderHosted
 	r.Actions = []Action{{ID: "result-action", MemberID: m.ID, ExecutionID: m.ExecutionID, ReplyAttempted: true, Held: true, Reason: "reply_outcome_unknown"}}
 	child := task.Record{ID: m.ExecutionID, WorkItemID: m.ID, Attempt: m.Attempt, ExecutionBackend: "temporal", Namespace: r.Namespace, State: task.Running, Workflow: m.Workflow, SessionID: m.SessionID, Deadline: time.Now().Add(-time.Second)}
 	executions := &temporalExecutionStore{fixtureExecutionStore: fixtureExecutionStore{records: map[string]task.Record{child.ID: child}}}
@@ -384,7 +384,7 @@ func TestExecutionPreparationWaitsForComputeAndRetriesSameIdentity(t *testing.T)
 	m.State = task.Launching
 
 	m.Workflow.Binding.Provider = "openai"
-	m.Workflow.Binding.Mode = task.SelfHosted
+	m.Workflow.Binding.Mode = task.OrchestratorManaged
 	r.Members = append(r.Members, Member{ID: "independent", State: task.Accepted, Attempt: 1, ExecutionID: "independent-execution"})
 	child := task.Record{ID: m.ExecutionID, WorkItemID: m.ID, Attempt: m.Attempt, ExecutionBackend: "temporal", Namespace: r.Namespace, State: task.Launching, Workflow: m.Workflow, SessionID: m.SessionID, ComputeAttempted: true, Deadline: time.Now().Add(time.Hour)}
 	executions := &temporalExecutionStore{fixtureExecutionStore: fixtureExecutionStore{records: map[string]task.Record{child.ID: child}}}
@@ -468,7 +468,7 @@ func (r *creatingRuntime) Create(context.Context, task.CreateRequest) (task.Sess
 func TestCommittedChildRepairsMaterializationBeforeProviderMutation(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
-	r.Members[0].Workflow.Binding.Mode = task.Hosted
+	r.Members[0].Workflow.Binding.Mode = task.ProviderHosted
 	m := r.Members[0]
 	store := &interruptedMaterializationGraph{fencedCleanupGraph: &fencedCleanupGraph{record: copyGraph(r)}, failOnce: true}
 	executions := &temporalExecutionStore{fixtureExecutionStore: fixtureExecutionStore{records: make(map[string]task.Record)}}
@@ -500,7 +500,7 @@ func TestUnstartedSuspensionPreservesAttemptAndTaskDeadline(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()
 	m := r.Members[0]
-	m.Workflow.Binding.Mode = task.Hosted
+	m.Workflow.Binding.Mode = task.ProviderHosted
 	r.Members[0] = m
 	acceptedAt := time.Now().UTC()
 	store := &fixtureWorkflowStore{saved: r}

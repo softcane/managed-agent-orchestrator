@@ -62,7 +62,7 @@ func TestCreateHTTPFailureEvidence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fixture, client := newFixture(t)
-			req := fixtureRequest(t, client, task.Hosted)
+			req := fixtureRequest(t, client, task.ProviderHosted)
 			fixture.expect(
 				wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()},
 				wireStep{method: http.MethodPost, path: sessionsPath, status: tt.status,
@@ -78,7 +78,7 @@ func TestCreateHTTPFailureEvidence(t *testing.T) {
 
 func TestCreatePreparationFailureEvidence(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	invalid := req
 	invalid.Text = ""
 	_, err := client.Create(t.Context(), invalid)
@@ -101,7 +101,7 @@ func TestCreatePreparationFailureEvidence(t *testing.T) {
 
 func TestCreateForbiddenModelAccessEvidence(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	fixture.expect(
 		wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()},
 		wireStep{method: http.MethodPost, path: sessionsPath, status: http.StatusForbidden,
@@ -122,7 +122,7 @@ func TestCreateForbiddenModelAccessEvidence(t *testing.T) {
 
 func TestCreateSuccessResponseDoesNotProveAbsence(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	fixture.expect(
 		wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()},
 		wireStep{method: http.MethodPost, path: sessionsPath, status: http.StatusCreated},
@@ -143,7 +143,7 @@ func (f createTransportFunc) RoundTrip(req *http.Request) (*http.Response, error
 
 func TestCreateTransportFailureIsAmbiguous(t *testing.T) {
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	fixture.expect(wireStep{method: http.MethodGet, path: "/v1/agents/" + fixtureAgent, body: savedAgent()})
 	transport := client.httpClient.Transport
 	client.httpClient.Transport = createTransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -158,7 +158,7 @@ func TestCreateTransportFailureIsAmbiguous(t *testing.T) {
 
 func TestCreateCanceledBeforeDispatch(t *testing.T) {
 	_, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	agent, err := json.Marshal(savedAgent())

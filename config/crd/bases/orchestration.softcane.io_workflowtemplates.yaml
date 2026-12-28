@@ -44,6 +44,65 @@ spec:
                 description: Coordinator declares the lead participant and its required
                   results.
                 properties:
+                  fallback:
+                    description: Fallback authorizes replacement after verified shutdown.
+                      Omit it to disable fallback.
+                    properties:
+                      allow:
+                        description: Allow grants access to the named data classes.
+                          An empty list grants none.
+                        items:
+                          description: FallbackDataClass identifies data a replacement
+                            may receive.
+                          enum:
+                          - Input
+                          - Results
+                          - Messages
+                          - Workspace
+                          type: string
+                        maxItems: 4
+                        type: array
+                        x-kubernetes-list-type: set
+                      maxAttempts:
+                        description: MaxAttempts bounds total attempts for this assignment,
+                          including the first.
+                        format: int64
+                        maximum: 8
+                        minimum: 2
+                        type: integer
+                      profileRef:
+                        description: ProfileRef selects the replacement Profile in
+                          this namespace.
+                        properties:
+                          name:
+                            description: Name is the name of the referenced object
+                              in this object's namespace.
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      resultNames:
+                        description: ResultNames restricts Results permission to the
+                          named outputs.
+                        items:
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        maxItems: 8
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - allow
+                    - maxAttempts
+                    - profileRef
+                    type: object
+                    x-kubernetes-validations:
+                    - message: resultNames requires Results in allow
+                      rule: '!has(self.resultNames) || self.allow.exists(data, data
+                        == ''Results'')'
                   instructions:
                     description: Instructions describe the work assigned to this participant.
                     maxLength: 8192
@@ -83,6 +142,9 @@ spec:
                 - outputKinds
                 - profileRef
                 type: object
+                x-kubernetes-validations:
+                - message: fallback must reference a different Profile
+                  rule: '!has(self.fallback) || self.fallback.profileRef.name != self.profileRef.name'
               durable:
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
@@ -154,6 +216,65 @@ spec:
                       maxItems: 32
                       type: array
                       x-kubernetes-list-type: set
+                    fallback:
+                      description: Fallback authorizes replacement after verified
+                        shutdown. Omit it to disable fallback.
+                      properties:
+                        allow:
+                          description: Allow grants access to the named data classes.
+                            An empty list grants none.
+                          items:
+                            description: FallbackDataClass identifies data a replacement
+                              may receive.
+                            enum:
+                            - Input
+                            - Results
+                            - Messages
+                            - Workspace
+                            type: string
+                          maxItems: 4
+                          type: array
+                          x-kubernetes-list-type: set
+                        maxAttempts:
+                          description: MaxAttempts bounds total attempts for this
+                            assignment, including the first.
+                          format: int64
+                          maximum: 8
+                          minimum: 2
+                          type: integer
+                        profileRef:
+                          description: ProfileRef selects the replacement Profile
+                            in this namespace.
+                          properties:
+                            name:
+                              description: Name is the name of the referenced object
+                                in this object's namespace.
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        resultNames:
+                          description: ResultNames restricts Results permission to
+                            the named outputs.
+                          items:
+                            maxLength: 63
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                            type: string
+                          maxItems: 8
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - allow
+                      - maxAttempts
+                      - profileRef
+                      type: object
+                      x-kubernetes-validations:
+                      - message: resultNames requires Results in allow
+                        rule: '!has(self.resultNames) || self.allow.exists(data, data
+                          == ''Results'')'
                     instructions:
                       description: Instructions describe the work assigned to this
                         participant.
@@ -202,6 +323,10 @@ spec:
                   - outputKinds
                   - profileRef
                   type: object
+                  x-kubernetes-validations:
+                  - message: fallback must reference a different Profile
+                    rule: '!has(self.fallback) || self.fallback.profileRef.name !=
+                      self.profileRef.name'
                 maxItems: 32
                 type: array
                 x-kubernetes-list-map-keys:

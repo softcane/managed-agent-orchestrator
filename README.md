@@ -8,6 +8,16 @@ the roles you’ve allowed.
 
 [Try it locally](#run-your-first-task) · [Developer guide](docs/developer-onboarding.md) · [HTTP API](docs/http-api.md) · [Install with Helm](docs/helm-installation.md)
 
+For fresh installations, the catalog has two namespaced resources. A
+`Profile` selects a customer-owned native agent, account and compute mode.
+A `WorkflowTemplate` assigns Profiles to roles. Hosted tasks need no Agent
+Sandbox installation. Enable dedicated Sandboxes for Git work or configure
+an [external OpenAI worker](docs/external-worker.md).
+
+[Try the recovery example](docs/recovery.md) to see a replacement finish
+from an approved brief on the other provider. Fallback is off by default.
+This breaking alpha has no migration path for previous catalogs or task histories.
+
 ## How a task runs
 
 Suppose your app needs a brief comparing two markets. An OpenAI coordinator

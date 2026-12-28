@@ -18,7 +18,7 @@ func (c *observedCompute) Ensure(context.Context, Record) (SandboxObservation, e
 func TestLaunchPersistsSandboxFailureWithoutChangingExecutionAuthority(t *testing.T) {
 	record := executionRecord()
 	record.State = Launching
-	record.Workflow.Binding = Binding{Provider: "openai", Mode: SelfHosted}
+	record.Workflow.Binding = Binding{Provider: "openai", Mode: OrchestratorManaged}
 	record.ComputeAttempted = true
 	store := &testStore{record: record}
 	compute := &observedCompute{observation: SandboxObservation{
@@ -85,7 +85,7 @@ func TestProviderConnectionClearsOnlyConnectionWait(t *testing.T) {
 func TestLaunchingWithMissingClaimSecretHoldsBeforeAcknowledgementOrCompute(t *testing.T) {
 	record := executionRecord()
 	record.State = Launching
-	record.Workflow.Binding.Mode = SelfHosted
+	record.Workflow.Binding.Mode = OrchestratorManaged
 	record.Claim.Secret = ""
 	store := &testStore{record: record}
 	runtime := &inspectionRuntime{testRuntime: &testRuntime{}}

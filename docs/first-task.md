@@ -70,7 +70,7 @@ REPO='https://github.com/OWNER/REPOSITORY.git'
 ### 2. Install Kubernetes resources
 
 Keep the same shell for the remaining steps. The [installer](../hack/install-controllers.sh)
-installs the pinned controllers and the four [catalog CRDs](../config/crd/bases).
+installs the pinned controllers and the two [catalog CRDs](../config/crd/bases).
 The development network controller is for this fresh Kind cluster only.
 
 ```sh
@@ -84,7 +84,7 @@ NS=first-task
 kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" \
   --image kindest/node:v1.35.0@sha256:4613778f3cfcd10e615029370f5786704559103cf27bef934597ba562b269661 --wait 120s
 k() { kubectl --context "$CONTEXT" --namespace "$NS" "$@"; }
-bash hack/install-controllers.sh "$CONTEXT" --development-network-policy
+bash hack/install-controllers.sh "$CONTEXT" --agent-sandbox --development-network-policy
 kubectl --context "$CONTEXT" create namespace "$NS"
 k apply -f test/operationaljourney/services.yaml
 k rollout status deployment/temporal --timeout=180s
@@ -117,6 +117,7 @@ k create configmap mao-config --from-file=config/first-task/providers.json \
   --from-literal=temporal-address=temporal:7233 --from-literal=temporal-namespace=default
 
 cat > "$WORK/values.yaml" <<YAML
+sandbox: {enabled: true}
 worker:
   build: "$BUILD"
   image: "$IMAGE"
@@ -130,10 +131,11 @@ helm install mao charts/managed-agent-orchestrator --kube-context "$CONTEXT" \
 
 ### 4. Apply the catalog
 
-Inspect [catalog.yaml](../config/first-task/catalog.yaml). The `Agent` references
-your saved ID. The `Environment` selects self-hosted execution. The `Profile`
-binds them to the [provider account](../config/first-task/providers.json), executor
-Secret and `SandboxTemplate`. The `WorkflowTemplate` selects that Profile as
+Inspect [catalog.yaml](../config/first-task/catalog.yaml). The `Profile` points
+to your native agent ID and [provider account](../config/first-task/providers.json).
+Its `OrchestratorManaged` mode selects a `SandboxTemplate` and an executor
+Secret. OpenAI returns the environment ID when the session starts.
+The `WorkflowTemplate` selects that Profile as
 the sole coordinator and sets the deadline. Applying them starts no task.
 
 ```sh

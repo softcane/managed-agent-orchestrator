@@ -118,6 +118,10 @@ func (e *Engine) deliver(ctx context.Context, r *Record) error {
 		if !ok || m.ExecutionID == "" || m.Attempt < 1 {
 			return task.ErrConflict
 		}
+		if !m.permitsDelivery(d) {
+			dirty = holdDelivery(&r.Deliveries[i], "recovery_data_denied") || dirty
+			continue
+		}
 		if d.RecipientExecutionID != "" && d.RecipientExecutionID != m.ExecutionID {
 			dirty = holdDelivery(&r.Deliveries[i], "recipient_attempt_replaced") || dirty
 			continue
@@ -266,6 +270,11 @@ func refreshState(r *Record) {
 		return
 	}
 	for _, m := range r.Members {
+		if m.State == task.Closed && m.PortableRecovery() && m.Reason != "" {
+			r.State = "held"
+			r.Reason = m.Reason
+			return
+		}
 		if m.Reason == "execution_attempts_exhausted" || (m.Role == "coordinator" && m.State == task.Closed && m.Outcome == "failed") {
 			r.State = "held"
 			r.Reason = "execution_attempts_exhausted"

@@ -24,7 +24,7 @@ type Engine struct {
 
 // NewEngine connects the graph operations invoked by Temporal activities.
 func NewEngine(store Store, executions task.Store, runtime task.TeamRuntime, compute task.Compute) (*Engine, error) {
-	if store == nil || executions == nil || runtime == nil || compute == nil {
+	if store == nil || executions == nil || runtime == nil {
 		return nil, task.ErrInvalid
 	}
 	executor, err := task.NewEngine(executions, runtime, compute)
@@ -54,6 +54,10 @@ func (e *Engine) commit(ctx context.Context, r *Record, results ...Result) error
 
 func syncMember(m *Member, child task.Record) {
 	previousReason := m.Reason
+	if m.RecoveryCause == "" && child.RuntimeTerminal && (child.Reason == "provider_session_terminal" || child.Reason == "worker_stopped" ||
+		child.Reason == "sandbox_container_terminated" && ephemeralWorkerStopped(child)) {
+		m.RecoveryCause = child.Reason
+	}
 	syncClaimEvidence(m, child)
 	if child.CreateFailure != nil && child.CreateFailure.Valid() {
 		failure := *child.CreateFailure
@@ -136,6 +140,9 @@ func enqueueResult(r *Record, result Result) {
 		return
 	}
 	id := "handoff-" + hash([]string{r.ID, result.ID})[:32]
+	if !r.Members[0].Allows("Results") {
+		return
+	}
 	text := "Assignment " + result.MemberID + " (" + result.Role + ") saved result " + result.ID +
 		" with outcome " + result.Outcome + ". Read the original outputs with workflow_read_result before using them."
 	r.Deliveries = append(r.Deliveries, Delivery{
@@ -143,3 +150,6 @@ func enqueueResult(r *Record, result Result) {
 		Message: task.Message{ID: id, Text: applicationMessageText(id, text, false)},
 	})
 }
+
+// SetExternalWorker wires the trusted customer executor before workers start.
+func (e *Engine) SetExternalWorker(worker task.ExternalWorker) { e.executor.SetExternalWorker(worker) }

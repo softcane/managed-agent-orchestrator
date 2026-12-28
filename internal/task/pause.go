@@ -44,7 +44,7 @@ func (e *Engine) SuspendWorkspace(ctx context.Context, namespace, id string, aut
 	if err != nil || record.State == Closed {
 		return err
 	}
-	if record.ExecutionBackend != "temporal" || !IsSelfHosted(record.Workflow.Binding) || record.Workflow.InspectionRetention {
+	if record.ExecutionBackend != "temporal" || !UsesSandbox(record.Workflow.Binding) || record.Workflow.InspectionRetention {
 		return ErrConflict
 	}
 	hasWorkspace := record.ComputeAttempted || record.SandboxName != "" || record.SandboxUID != ""

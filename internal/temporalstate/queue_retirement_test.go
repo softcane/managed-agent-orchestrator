@@ -118,3 +118,44 @@ func TestCrossTaskRetirementRechecksAuthorityAfterProof(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanupRetirementRequiresVerifiedShutdownWithoutPollAuthority(t *testing.T) {
+	t.Parallel()
+	r := queueRecord()
+	r.Workflow.Binding = nativeQueueAuthorityFixture(r.Workflow.Binding)
+	r.ParentID, r.ExecutionBackend, r.State = "prior", durable.Backend, task.Closed
+	r.Claim = task.Claim{ID: "queued_work", SessionID: r.SessionID}
+	r.ClaimAttempted = false
+	r.StopRequested, r.CreateAttempted, r.CleanupVerified = true, true, true
+	r.ClaimPollHistory = []task.PollObservation{emptyObservation()}
+	if proof := queueRetirement(r); proof == nil || proof.WorkID != r.Claim.ID || proof.SessionID != r.SessionID {
+		t.Fatal("verified cleanup lost work identity")
+	}
+	if task.ReceivedOwnedClaim(r) || task.HasClaimSecretEvidence(r) {
+		t.Fatal("cleanup fabricated an original response")
+	}
+	for name, mutate := range map[string]func(*task.Record){
+		"open":                     func(r *task.Record) { r.State = task.Stopping },
+		"unverified":               func(r *task.Record) { r.CleanupVerified = false },
+		"retained":                 func(r *task.Record) { r.ResourcesRetained = true },
+		"paused":                   func(r *task.Record) { r.PauseStage = task.PauseRetained },
+		"no stop":                  func(r *task.Record) { r.StopRequested = false },
+		"no creation":              func(r *task.Record) { r.CreateAttempted = false },
+		"foreign session":          func(r *task.Record) { r.Claim.SessionID = "different" },
+		"invalid work":             func(r *task.Record) { r.Claim.ID = "bad/id" },
+		"pending poll after empty": func(r *task.Record) { r.ClaimAttempted = true },
+		"lost transport":           func(r *task.Record) { r.ClaimObservation = &task.PollObservation{Failure: "transport_error"} },
+		"ambiguous history":        func(r *task.Record) { r.ClaimPollHistory = []task.PollObservation{ownedObservation()} },
+		"worker":                   func(r *task.Record) { r.Worker.WorkerID = "worker" },
+		"acknowledged":             func(r *task.Record) { r.ClaimAcknowledged = true },
+		"compute":                  func(r *task.Record) { r.ComputeAttempted = true },
+		"heartbeat":                func(r *task.Record) { r.Claim.ExpectedLastHeartbeat = "observed" },
+		"secret":                   func(r *task.Record) { r.Claim.Secret = claimSecretFixture },
+	} {
+		candidate := r
+		mutate(&candidate)
+		if queueRetirement(candidate) != nil {
+			t.Fatalf("issued cleanup receipt despite %s", name)
+		}
+	}
+}

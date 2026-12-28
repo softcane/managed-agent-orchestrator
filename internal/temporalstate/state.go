@@ -274,7 +274,18 @@ func (s *State) allowed(record task.Record, now time.Time) bool {
 }
 
 func (s *State) createExecution(req Request, now time.Time) (Response, error) {
-	if req.Execution == nil || req.Execution.PoolProbe != 0 || (req.Execution.Workflow.Binding.Pool != nil && (req.Execution.RuntimeEnvironmentID != "" || req.Execution.CreateAttempted || req.Execution.ClaimAttempted || req.Execution.ComputeAttempted || req.Execution.SessionID != "")) || req.ClaimSecret != "" || req.Execution.PauseStage != "" || req.Execution.PauseRevision != 0 || req.Execution.CreateFailure != nil {
+	if req.Execution == nil || req.ClaimSecret != "" {
+		return Response{}, task.ErrInvalid
+	}
+	// The initial execution has no provider authority. In particular a
+	// prefilled claim must never stand in for a saved cleanup lookup.
+	initial := req.Execution
+	if initial.CleanupVerified || initial.CreateAttempted || initial.ClaimAttempted ||
+		initial.ClaimAcknowledged || initial.ComputeAttempted || initial.SessionID != "" ||
+		initial.Claim != (task.Claim{}) || initial.ClaimObservation != nil || len(initial.ClaimPollHistory) != 0 ||
+		initial.Worker != (task.WorkerReceipt{}) || initial.PoolProbe != 0 ||
+		(initial.Workflow.Binding.Pool != nil && initial.RuntimeEnvironmentID != "") ||
+		initial.PauseStage != "" || initial.PauseRevision != 0 || initial.CreateFailure != nil {
 		return Response{}, task.ErrInvalid
 	}
 	r := clone(*req.Execution)
@@ -316,6 +327,10 @@ func (s *State) saveExecution(req Request, now time.Time) (Response, error) {
 		return Response{}, task.ErrNotFound
 	}
 	old.Claim.Secret = string(s.ExecutionClaimSecrets[r.ID])
+	if old.ComputeAttempted && !r.ComputeAttempted || old.CreateAttempted && !r.CreateAttempted || !task.ValidWorkerTransition(old.Worker, r.Worker) || r.Worker.State != "" && (r.Workflow.Binding.Mode != task.CustomerManaged || !old.ComputeAttempted) ||
+		r.Workflow.Binding.Mode == task.CustomerManaged && r.ComputeAttempted && r.State == task.Closed && r.Worker.State != "stopped" {
+		return Response{}, task.ErrConflict
+	}
 	if r.PoolProbe != old.PoolProbe || old.Workflow.Binding.Pool != nil && (old.RuntimeEnvironmentID != r.RuntimeEnvironmentID || old.RuntimeEnvironmentID == "" && (r.CreateAttempted || r.ClaimAttempted || r.ComputeAttempted || r.SessionID != "")) {
 		return Response{}, task.ErrConflict
 	}

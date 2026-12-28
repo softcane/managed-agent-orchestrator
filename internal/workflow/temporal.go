@@ -429,6 +429,27 @@ func (e *Engine) ReplaceMember(ctx context.Context, namespace, id, memberID, exp
 			return task.ErrUnknown
 		}
 
+		before := *m
+		if m.PortableRecovery() || m.Workflow.Fallback != nil && m.Attempt >= m.Workflow.Fallback.MaxAttempts {
+			reason := RecoveryBlock(*r, *m)
+			if block := ShutdownBlock(*r, *m, child); block != "" {
+				reason = block
+			}
+			if reason != "" {
+				if m.Reason != reason || r.State != "held" {
+					m.Reason = reason
+					r.State = "held"
+					r.Reason = reason
+					if err := e.save(ctx, r); err != nil {
+						return err
+					}
+				}
+				return task.ErrUnknown
+			}
+			*m = PortableReplacement(*r, *m)
+			continuation = m.Continuation
+		}
+
 		// A closed native session cannot consume pending transport replies.
 		// Preserve uncertainty and explicitly retire transport; never claim acknowledgement.
 		for i := range r.Actions {
@@ -471,6 +492,7 @@ func (e *Engine) ReplaceMember(ctx context.Context, namespace, id, memberID, exp
 
 		r.Deliveries = append(r.Deliveries, replacements...)
 		m.PriorExecutions = append(m.PriorExecutions, ExecutionRef{
+			Provider: before.Workflow.Binding.Provider, ProfileName: before.Workflow.Binding.ProfileName, RuntimeEnvironmentID: before.RuntimeEnvironmentID, Checkpoint: before.Checkpoint,
 			ResourcesRetained: m.ResourcesRetained, ID: m.ExecutionID, Attempt: m.Attempt,
 			SessionID: m.SessionID, SandboxName: m.SandboxName, RecoveryCause: m.RecoveryCause,
 			CreateFailure: m.CreateFailure, ClaimObservation: m.ClaimObservation, ClaimPollHistory: slices.Clone(m.ClaimPollHistory),
@@ -495,12 +517,13 @@ func (e *Engine) ReplaceMember(ctx context.Context, namespace, id, memberID, exp
 		m.RuntimeEnvironmentID = ""
 		m.Reason = ""
 		r.State = "running"
+		r.Reason = ""
 		return e.save(ctx, r)
 	})
 }
 
 func claimReplacementSafe(child task.Record) bool {
-	if child.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(child.Workflow.Binding) || !child.ClaimAttempted {
+	if child.Workflow.Binding.Provider != "anthropic" || !task.UsesSandbox(child.Workflow.Binding) || !child.ClaimAttempted {
 		return true
 	}
 	return receivedOwnedClaim(child)
@@ -509,7 +532,7 @@ func claimReplacementSafe(child task.Record) bool {
 // receivedOwnedClaim proves that this poll returned a definite owned work item.
 // It does not grant execution authority or imply that cleanup has completed.
 func receivedOwnedClaim(child task.Record) bool {
-	return child.ExecutionBackend == "temporal" && child.Workflow.Binding.Provider == "anthropic" && task.IsSelfHosted(child.Workflow.Binding) && child.ClaimAttempted && task.ReceivedOwnedClaim(child)
+	return child.ExecutionBackend == "temporal" && child.Workflow.Binding.Provider == "anthropic" && task.UsesSandbox(child.Workflow.Binding) && child.ClaimAttempted && task.ReceivedOwnedClaim(child)
 }
 
 // RequestExpiry records task expiry independently of cleanup completion.
@@ -593,8 +616,8 @@ func (e *Engine) Answer(ctx context.Context, namespace, id, memberID, questionID
 				return nil
 			}
 		}
-		_, ok := member(*r, memberID)
-		if !ok || r.StopRequested || e.taskTimedOut(*r) {
+		recipient, ok := member(*r, memberID)
+		if !ok || !recipient.Allows("Messages") || r.StopRequested || e.taskTimedOut(*r) {
 			return task.ErrConflict
 		}
 
@@ -640,7 +663,7 @@ func retireClosedResultReplies(r *Record, m Member) {
 }
 
 func (e *Engine) prepareExecution(ctx context.Context, r Record, m Member, child task.Record) error {
-	if child.SandboxUID == "" || !task.IsSelfHosted(child.Workflow.Binding) || child.StopRequested || child.RuntimeTerminal ||
+	if child.SandboxUID == "" || !task.UsesSandbox(child.Workflow.Binding) || child.StopRequested || child.RuntimeTerminal ||
 		(child.State != task.Running && child.State != task.Completed) {
 		return nil
 	}

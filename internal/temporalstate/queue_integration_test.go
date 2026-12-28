@@ -21,6 +21,11 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	if address == "" {
 		t.Skip("TEMPORAL_ADDRESS required")
 	}
+	t.Run("original poll", func(t *testing.T) { checkQueueRollover(t, address, false) })
+	t.Run("cleanup only", func(t *testing.T) { checkQueueRollover(t, address, true) })
+}
+
+func checkQueueRollover(t *testing.T, address string, unpolled bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	c, err := client.DialContext(ctx, client.Options{HostPort: address})
@@ -36,7 +41,7 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	}
 	defer func() { w.Stop() }()
 	store := NewClient(c, Config{TaskQueue: queue})
-	record := task.Record{ID: "execution-one", Namespace: "team-a", Workflow: task.Workflow{Binding: task.Binding{Provider: "anthropic", EnvironmentID: "environment-" + rand.Text(), Account: "alias-one", Mode: "SelfHosted"}}}
+	record := task.Record{ID: "execution-one", Namespace: "team-a", Workflow: task.Workflow{Binding: task.Binding{Provider: "anthropic", EnvironmentID: "environment-" + rand.Text(), Account: "alias-one", Mode: task.OrchestratorManaged}}}
 	record.Workflow.Binding = nativeQueueAuthorityFixture(record.Workflow.Binding)
 	id := queueID(record)
 	defer func() { _ = c.TerminateWorkflow(context.WithoutCancel(ctx), id, "", "test teardown") }()
@@ -137,10 +142,15 @@ func TestQueueReservationSurvivesRolloverAndWorkerRestart(t *testing.T) {
 	prior.State, prior.ExecutionBackend = task.Closed, "temporal"
 	prior.SessionID = "prior_session"
 	prior.Claim = task.Claim{ID: "prior_work", SessionID: prior.SessionID}
-	prior.ClaimAttempted, prior.ClaimAcknowledged = true, true
-	prior.ClaimObservation = &task.PollObservation{
-		Received: true, HTTPStatus: 200, WorkID: prior.Claim.ID, SessionID: prior.SessionID,
-		EnvironmentID: prior.Workflow.Binding.EnvironmentID, State: "starting", SecretPresent: true,
+	prior.StopRequested, prior.CreateAttempted = true, true
+	if unpolled {
+		prior.CleanupVerified = true
+	} else {
+		prior.ClaimAttempted, prior.ClaimAcknowledged = true, true
+		prior.ClaimObservation = &task.PollObservation{
+			Received: true, HTTPStatus: 200, WorkID: prior.Claim.ID, SessionID: prior.SessionID,
+			EnvironmentID: prior.Workflow.Binding.EnvironmentID, State: "starting", SecretPresent: true,
+		}
 	}
 	if err := store.reserveQueue(ctx, prior); err != nil {
 		t.Fatal(err)

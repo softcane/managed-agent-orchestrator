@@ -82,9 +82,12 @@ selected facts or decisions from that search and compare them with the code.
 
 | Model | Promise within the model | Go comparison |
 |---|---|---|
+| [Cancellation](Cancellation.tla) | A cancels with queued work. Can B safely classify a stopped delivery after cleanup? | [Cancellation tests](../../internal/temporalstate/cancellation_formal_test.go) compare receipt issuance and queue release across prior polls, pending intent, cleanup identity and verified closure. |
 | [Queue](Queue.tla) | Two executions share one environment. Each may see one empty poll and poll again. An old receipt, crash, late release or history rollover must never free an uncertain owner's queue. | [Queue tests](../../internal/temporalstate/formal_test.go) check the hold, the recovery client's release command and refusal to reuse a prior receipt. The Temporal SDK test environment runs both owners' acquire and release commands from eight reservation states and checks the actual Continue-As-New input. |
 | [Session](Session.tla) | One execution can issue at most one create. A lost reply permits lookup. An inconclusive lookup leaves the execution held. | [Engine tests](../../internal/task/formal_test.go) reload the saved phases for both providers, check intent before dispatch and count creates and lookups. |
 | [Delivery](Delivery.tla) | Two workers compete for one message to one execution, with up to three saved intents. Only a persisted pre-dispatch failure permits another attempt. | [Ledger tests](../../internal/temporalstate/formal_test.go) check every pair of ten reachable records and challenge the graph validator with unreachable counter values in the same range. |
+| [Fallback](Fallback.tla) | A replacement in either provider direction needs the approved destination, a saved checkpoint, verified shutdown, an available attempt, and permission for pending data. Unknown effects prevent replacement, including retired replies and superseded messages from earlier attempts. The model explores policies of two and three attempts and catalog edits after admission. | [Recovery tests](../../internal/workflow/formal_recovery_test.go) round-trip the exported graph through JSON, compare recovery decisions and inspect the replacement binding and checkpoint. |
+| [Worker receipts](WorkerReceipt.tla) | Within two worker identities and three sequence numbers, a stopped receipt is terminal. Identity changes and stale updates are rejected. An exact replay and a stop before a running acknowledgement are allowed. | [Receipt tests](../../internal/workflow/formal_recovery_test.go) compare every pair of modeled receipts with the worker transition used by the engine and Temporal. |
 | [Authority](Authority.tla) | Only the active, unrevoked generation may receive new authority. Pause, cancellation, expiry, terminal state and cleanup block new grants. | [Authority tests](../../internal/temporalstate/formal_test.go) vary two generations, execution identity and the task gates, including the instant of the deadline. They include deliberately inconsistent inputs such as an old generation still marked unrevoked. |
 | [Review](Review.tla) | When review is required, the latest decision for one independently approved candidate must cover the entire delivered commit set. | [Review tests](../../internal/coordination/formal_test.go) call VerifyResult for up to two decisions, three candidates, two reviewer identities and four deliveries, including a changed commit on the same ref. Git readback is simulated. |
 | [Workspace](Workspace.tla) | A new Pod must use the same verified volume within three recoveries. A pause must preserve edits detected after shutdown and wait for deletion confirmation on the clean path. | [Workspace tests](../../internal/task/formal_test.go) reload between intent and recovery, vary the volume ID and exercise both Git checks, superseded authority and delayed deletion. |
@@ -96,9 +99,10 @@ selected facts or decisions from that search and compare them with the code.
   to that model. Counts across models do not measure production coverage.
 - The tests also run deliberately broken versions. An expected
   counterexample passes only when TLC reports the named violation with the
-  right exit status. Three inverted claims check that a real handoff,
-  recovered session and successful retry are reachable. A model that simply
-  refuses all work would fail these checks.
+  right exit status. Inverted claims check that successors can run after a
+  handoff, recovered session, safe retry or authorized cross-provider
+  replacement, and that a worker can acknowledge a stop before reporting
+  that it ran.
 - Progress has conditions. A release must eventually get a turn, a recovery
   lookup must run, and a pending deletion needs the finalizer to clear.
   Confirmation after acceptance needs eventual receipt visibility and
@@ -124,6 +128,12 @@ contract. The models do not judge agent reasoning, validate the content of a
 test report, or automatically clear a hold. Permanent storage loss, malicious
 infrastructure, inspection purges and detached writes after the final Git
 check are outside these bounds.
+
+The fallback comparison exercises saved graph decisions and checkpoint
+projection. The model abstracts the authoritative shutdown of the child,
+provider calls, and inspection of all data returned by evidence tools.
+The worker model starts from already verified receipts. Authentication and
+the external worker's actual fencing behavior are outside its bounds.
 
 ## Change a protocol
 

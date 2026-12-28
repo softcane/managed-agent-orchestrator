@@ -25,12 +25,11 @@ case "${1:-}" in
         NAME="$1" yq 'select(.kind == "SandboxTemplate") | .metadata.name = strenv(NAME)'
     }
     yq '
-      with(select(.kind == "Agent" and .spec.provider == "OpenAI");
-        .spec.source.id = strenv(OPENAI_AGENT_ID)) |
-      with(select(.kind == "Agent" and .spec.provider == "Anthropic");
-        .spec.source.id = strenv(ANTHROPIC_AGENT_ID)) |
-      with(select(.kind == "Environment" and .spec.provider == "Anthropic");
-        .spec.source.id = strenv(ANTHROPIC_ENVIRONMENT_ID))
+      with(select(.kind == "Profile" and .spec.provider == "OpenAI");
+        .spec.agentID = strenv(OPENAI_AGENT_ID)) |
+      with(select(.kind == "Profile" and .spec.provider == "Anthropic");
+        .spec.agentID = strenv(ANTHROPIC_AGENT_ID) |
+        .spec.environmentID = strenv(ANTHROPIC_ENVIRONMENT_ID))
     ' "$dir/catalog.yaml"
     printf '%s\n' '---'
     sandbox openai-lead "$OPENAI_EGRESS_CIDRS" "$OPENAI_WORKER_IMAGE"

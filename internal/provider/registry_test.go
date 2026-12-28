@@ -13,6 +13,8 @@ type routedRuntime struct {
 	scope    string
 	created  int
 	messages int
+	found    int
+	closed   int
 }
 
 func (r *routedRuntime) ValidateBinding(binding task.Binding) error {
@@ -32,6 +34,16 @@ func (r *routedRuntime) Create(context.Context, task.CreateRequest) (task.Sessio
 	return task.Session{ID: r.scope}, nil
 }
 
+func (r *routedRuntime) Find(context.Context, task.CreateRequest) (task.Session, bool, error) {
+	r.found++
+	return task.Session{ID: r.scope}, true, nil
+}
+
+func (r *routedRuntime) Close(context.Context, task.CreateRequest, string) error {
+	r.closed++
+	return nil
+}
+
 func (r *routedRuntime) SendMessage(context.Context, task.CreateRequest, string, task.Message) error {
 	r.messages++
 	return nil
@@ -40,7 +52,7 @@ func (r *routedRuntime) SendMessage(context.Context, task.CreateRequest, string,
 func TestRegistryRoutesFrozenProviderAccount(t *testing.T) {
 	t.Parallel()
 	lead := &routedRuntime{scope: "scope-a"}
-	analyst := &routedRuntime{scope: "scope-b"}
+	analyst := &declaringRuntime{routedRuntime: &routedRuntime{scope: "scope-b"}, capabilities: task.Capabilities{Cancellation: true, Recovery: true}}
 	other := &routedRuntime{scope: "scope-c"}
 	registry, err := New([]Account{
 		{Provider: "openai", Name: "research", Runtime: lead},
@@ -50,7 +62,7 @@ func TestRegistryRoutesFrozenProviderAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frozen, err := registry.Verify(t.Context(), task.Binding{Provider: "anthropic", Account: "research"})
+	frozen, err := registry.Verify(t.Context(), task.Binding{Mode: task.ProviderHosted, Provider: "anthropic", Account: "research"})
 	if err != nil || frozen.RuntimeScope != analyst.scope {
 		t.Fatalf("verify did not freeze the matching account: %v", err)
 	}
@@ -79,7 +91,7 @@ func TestRegistryRoutesFrozenProviderAccount(t *testing.T) {
 }
 
 type inspectingRuntime struct {
-	*routedRuntime
+	*queueRoutedRuntime
 	inspected int
 }
 
@@ -90,7 +102,7 @@ func (r *inspectingRuntime) FindClaim(_ context.Context, _ task.Binding, session
 
 func TestClaimInspectionStaysInFrozenAccountAndNeverFallsBack(t *testing.T) {
 	t.Parallel()
-	inspector := &inspectingRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}
+	inspector := &inspectingRuntime{queueRoutedRuntime: &queueRoutedRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}}
 	unsupported := &routedRuntime{scope: "scope-b"}
 	registry, err := New([]Account{{Provider: "anthropic", Name: "cleanup", Runtime: inspector}, {Provider: "anthropic", Name: "unsupported", Runtime: unsupported}})
 	if err != nil {
@@ -114,19 +126,31 @@ func TestClaimInspectionStaysInFrozenAccountAndNeverFallsBack(t *testing.T) {
 	}
 }
 
-type observingRoutedRuntime struct {
+type queueRoutedRuntime struct {
 	*routedRuntime
 	observations int
 }
 
-func (r *observingRoutedRuntime) ObserveClaim(context.Context, task.Binding) (task.Claim, bool, task.PollObservation, error) {
+func (*queueRoutedRuntime) Capabilities(task.Binding) task.Capabilities {
+	return task.Capabilities{Queue: true}
+}
+
+func (r *queueRoutedRuntime) ObserveClaim(context.Context, task.Binding) (task.Claim, bool, task.PollObservation, error) {
 	r.observations++
 	return task.Claim{ID: "retired-work", SessionID: "retired-session"}, false, task.PollObservation{Received: true, WorkID: "retired-work", SessionID: "retired-session", State: "stopped", Failure: "unexpected_state", HTTPStatus: 200}, task.ErrUnknown
 }
 
+func (*queueRoutedRuntime) Acknowledge(context.Context, task.Binding, task.Claim) error {
+	return nil
+}
+
+func (*queueRoutedRuntime) StopWork(context.Context, task.Binding, task.Claim) error {
+	return nil
+}
+
 func TestObservedPollRoutingPreservesEvidence(t *testing.T) {
 	t.Parallel()
-	observed := &observingRoutedRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}
+	observed := &queueRoutedRuntime{routedRuntime: &routedRuntime{scope: "scope-a"}}
 	registry, err := New([]Account{{Provider: "anthropic", Name: "observed", Runtime: observed}})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +168,7 @@ func TestObservedPollRoutingPreservesEvidence(t *testing.T) {
 }
 
 type retiredRoutedRuntime struct {
-	*routedRuntime
+	*queueRoutedRuntime
 	policies      int
 	verifications int
 }
@@ -160,7 +184,7 @@ func (r *retiredRoutedRuntime) VerifyRetiredClaim(context.Context, task.Binding,
 
 func TestRetirementPolicyAndReadbackStayInFrozenRuntime(t *testing.T) {
 	t.Parallel()
-	native := &retiredRoutedRuntime{routedRuntime: &routedRuntime{scope: "owned-scope"}}
+	native := &retiredRoutedRuntime{queueRoutedRuntime: &queueRoutedRuntime{routedRuntime: &routedRuntime{scope: "owned-scope"}}}
 	unsupported := &routedRuntime{scope: "unsupported-scope"}
 	registry, err := New([]Account{{Provider: "anthropic", Name: "owned", Runtime: native}, {Provider: "anthropic", Name: "unsupported", Runtime: unsupported}})
 	if err != nil {
@@ -189,5 +213,97 @@ func TestRetirementPolicyAndReadbackStayInFrozenRuntime(t *testing.T) {
 	}
 	if native.policies != 1 || native.verifications != 1 || native.created != 0 || unsupported.created != 0 {
 		t.Fatal("retirement readback reached another runtime or mutated native state")
+	}
+}
+
+type declaringRuntime struct {
+	*routedRuntime
+	capabilities task.Capabilities
+}
+
+func (r *declaringRuntime) Capabilities(task.Binding) task.Capabilities {
+	return r.capabilities
+}
+
+func TestCapabilitiesRequireExplicitFrozenSupport(t *testing.T) {
+	t.Parallel()
+	session := &declaringRuntime{
+		routedRuntime: &routedRuntime{scope: "session-scope"},
+		capabilities:  task.Capabilities{Queue: true, Cancellation: true, Recovery: true},
+	}
+	hiddenQueue := &queueRoutedRuntime{routedRuntime: &routedRuntime{scope: "hidden-scope"}}
+	undeclared := struct {
+		*routedRuntime
+		task.QueueRuntime
+	}{routedRuntime: hiddenQueue.routedRuntime, QueueRuntime: hiddenQueue}
+	registry, err := New([]Account{
+		{Provider: "simulated", Name: "session", Runtime: session},
+		{Provider: "simulated", Name: "undeclared", Runtime: undeclared},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	binding := task.Binding{Provider: "simulated", Account: "session", RuntimeScope: "session-scope"}
+	if got := registry.Capabilities(binding); got != (task.Capabilities{Cancellation: true, Recovery: true}) {
+		t.Fatalf("unexpected session capabilities: %+v", got)
+	}
+	req := task.CreateRequest{Workflow: task.Workflow{Binding: binding}}
+	if _, found, err := registry.Find(t.Context(), req); err != nil || !found {
+		t.Fatalf("declared recovery did not reach its account: found=%t err=%v", found, err)
+	}
+	if err := registry.Close(t.Context(), req, "session"); err != nil {
+		t.Fatalf("declared cancellation did not reach its account: %v", err)
+	}
+	if _, _, _, err := registry.ObserveClaim(t.Context(), binding); err == nil {
+		t.Fatal("adapter without the queue operations entered the queue path")
+	}
+
+	for _, invalid := range []task.Binding{
+		{Provider: "simulated", Account: "undeclared", RuntimeScope: "hidden-scope"},
+		{Provider: "simulated", Account: "session", RuntimeScope: "wrong-scope"},
+		{Provider: "simulated", Account: "unknown", RuntimeScope: "session-scope"},
+	} {
+		if got := registry.Capabilities(invalid); got != (task.Capabilities{}) {
+			t.Fatalf("unverified account exposed capabilities: %+v", got)
+		}
+		req.Workflow.Binding = invalid
+		if _, _, err := registry.Find(t.Context(), req); err == nil {
+			t.Fatal("unsupported recovery reached a provider")
+		}
+		if err := registry.Close(t.Context(), req, "session"); err == nil {
+			t.Fatal("unsupported cancellation reached a provider")
+		}
+		if _, _, _, err := registry.ObserveClaim(t.Context(), invalid); err == nil {
+			t.Fatal("unsupported queue reached a provider")
+		}
+	}
+	if session.found != 1 || session.closed != 1 || hiddenQueue.found != 0 ||
+		hiddenQueue.closed != 0 || hiddenQueue.observations != 0 {
+		t.Fatal("unsupported or mismatched capabilities dispatched a provider operation")
+	}
+}
+
+func TestUnverifiedLifecycleCannotStartSession(t *testing.T) {
+	r := &declaringRuntime{routedRuntime: &routedRuntime{scope: "scope"}}
+	registry, err := New([]Account{{Provider: "example", Name: "account", Runtime: r}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := task.Binding{Provider: "example", Account: "account", RuntimeScope: "scope", Mode: task.ProviderHosted}
+	for _, caps := range []task.Capabilities{{}, {Recovery: true}, {Cancellation: true}, {Cancellation: true, Recovery: true}} {
+		r.capabilities = caps
+		if caps.Recovery && caps.Cancellation {
+			b.Mode = task.CustomerManaged
+		}
+		if _, err := registry.Verify(t.Context(), b); !errors.Is(err, task.ErrInvalid) {
+			t.Fatalf("verified unsupported lifecycle %+v", caps)
+		}
+		if _, err := registry.Create(t.Context(), task.CreateRequest{Workflow: task.Workflow{Binding: b}}); !errors.Is(err, task.ErrInvalid) {
+			t.Fatalf("allowed start %+v", caps)
+		}
+	}
+	if r.created != 0 {
+		t.Fatal("created session before capability check")
 	}
 }

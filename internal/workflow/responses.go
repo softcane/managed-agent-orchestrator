@@ -5,7 +5,7 @@ import (
 )
 
 func validateResponses(r Record, recipient string, ids []string) error {
-
+	current, ok := member(r, recipient)
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if seen[id] {
@@ -14,10 +14,11 @@ func validateResponses(r Record, recipient string, ids []string) error {
 		seen[id] = true
 		found := false
 		for _, delivery := range r.Deliveries {
-			if delivery.ID != id {
+			// A reply must not disclose whether an inaccessible message exists.
+			if delivery.ID != id || !ok || delivery.RecipientID != recipient || !current.permitsDelivery(delivery) {
 				continue
 			}
-			if delivery.SupersededBy != "" || delivery.RecipientID != recipient || !delivery.RequiresResponse || !DeliveryReceived(r, delivery) {
+			if delivery.SupersededBy != "" || !delivery.RequiresResponse || !DeliveryReceived(r, delivery) {
 				return errors.New("use only the Application message ID of a message received through confirmed native delivery or an acknowledged workflow_read_message, with Response required: yes")
 			}
 			found = true

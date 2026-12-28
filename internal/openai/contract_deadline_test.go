@@ -124,7 +124,7 @@ func TestHistoryRefreshesTransitionalItemsAfterInterruption(t *testing.T) {
 func TestReplyPreparationErrorsProveNoDispatch(t *testing.T) {
 	t.Parallel()
 	fixture, client := newFixture(t)
-	req := fixtureRequest(t, client, task.Hosted)
+	req := fixtureRequest(t, client, task.ProviderHosted)
 	call := fixtureCallItem()
 	session := fixtureSessionResponse(req, "requires_action")
 	session.RequiredActions = []itemResource{call}

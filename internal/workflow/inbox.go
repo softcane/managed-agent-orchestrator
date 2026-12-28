@@ -33,7 +33,7 @@ func readMessage(r Record, m Member, args string) (string, *Result, error) {
 		return "", nil, task.ErrConflict
 	}
 	for _, d := range r.Deliveries {
-		if d.ID == input.MessageID && d.RecipientID == m.ID {
+		if d.ID == input.MessageID && d.RecipientID == m.ID && current.permitsDelivery(d) {
 			return encode(messageView(d)), nil, nil
 		}
 	}

@@ -15,6 +15,10 @@ func (s *State) validateArchivedExecutions(previous, next workflow.Record) error
 			continue
 		}
 		closed, exists := s.Executions[before.ExecutionID]
+		if before.PortableRecovery() && (!exists || !matchesSelection(before.Workflow, closed.Workflow) ||
+			workflow.ShutdownBlock(previous, before, closed) != "") {
+			return task.ErrUnknown
+		}
 		if !exists && !before.Materialized && before.SessionID == "" && before.ClaimObservation == nil && before.CreateFailure == nil {
 			continue
 		}

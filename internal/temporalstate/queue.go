@@ -107,7 +107,7 @@ func (s *Client) reserveQueue(ctx context.Context, r task.Record) error {
 	return s.queue(ctx, r, false)
 }
 func (s *Client) releaseQueue(ctx context.Context, r task.Record) error {
-	if r.Workflow.Binding.Provider != "anthropic" || !task.IsSelfHosted(r.Workflow.Binding) {
+	if r.Workflow.Binding.Provider != "anthropic" || !task.UsesSandbox(r.Workflow.Binding) {
 		return nil
 	}
 	return s.queue(ctx, r, true)
