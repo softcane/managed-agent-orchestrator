@@ -15,10 +15,18 @@ CI and publishing are separate. [CI](../.github/workflows/ci.yml) runs on pull
 requests and `main` with read-only repository permissions. Pushes to `main`
 that change only the root README or GIF and PNG files in `docs/assets/`
 skip the repeat run. Pull requests, manual runs and releases keep the full checks.
-CI checks Go, generated API files, workflow syntax, vulnerabilities, Temporal
-recovery, task lifecycle, storage and packaging. It installs the Helm package in Kind and verifies
-that the chart rejects an in-place upgrade. CI uses simulated providers without credentials.
-Native amd64 and arm64 jobs also build and smoke-test the worker and service images.
+
+Five jobs start in parallel. One checks Go, generated files, workflow syntax
+and dependencies. Another runs the formal models and the Temporal journey.
+The Kind job checks packaging, task lifecycle, storage, fresh installation and
+upgrade rejection. Its two clusters share the runner’s Docker build cache.
+Two native jobs build and smoke-test the worker and service images on amd64
+and arm64. All provider calls use simulators.
+
+The required **Go and Temporal checks** job waits for Go, Temporal and Kind
+to pass, then replays both sets of recovery traces. Both image checks are
+required separately. Tagged releases build the images once, after verification.
+
 Disposable GitHub-hosted Linux jobs remove unused Android, .NET and Haskell SDKs
 to leave room for Go builds and Kind image exports. The cleanup helper refuses
 to run on local or self-hosted machines.
@@ -69,9 +77,11 @@ make worker-images test-images
 
 The recovery checks use Java, curl and shasum. Chart checks need Helm 4 and
 yq v4. Full CI additionally runs pinned actionlint,
-ShellCheck and govulncheck. Include ShellCheck on PATH when running actionlint
-locally; without it, embedded shell checks are skipped. `hack/install-ci-tools.sh` installs the pinned Linux amd64 CI tools
-into a supplied directory; it is not a general workstation installer.
+ShellCheck and govulncheck. Run `actionlint` and
+`shellcheck hack/install-ci-tools.sh hack/ci/*.sh` to check the workflows
+and their scripts locally. On Linux amd64, `hack/install-ci-tools.sh DIR checks`
+installs the pinned linters. The other tool selections are `temporal`, `kind`
+and `helm`. Each download is checked against its pinned SHA-256 digest.
 
 Prepare reviewable files without creating a tag or contacting a registry:
 

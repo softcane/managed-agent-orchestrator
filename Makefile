@@ -69,8 +69,9 @@ install-lint:
 	GOBIN="$(TOOLS_DIR)" $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 .PHONY: test-formal
-TLA_JAR ?= $(TOOLS_DIR)/tla2tools-1.8.0.jar
-TLA_SHA256 := b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+# The upstream v1.8.0 asset has been rebuilt. Keep verified builds in separate cache files.
+TLA_SHA256 := 660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
+TLA_JAR ?= $(TOOLS_DIR)/tla2tools-1.8.0-$(TLA_SHA256).jar
 
 $(TLA_JAR):
 	@mkdir -p "$(@D)"
