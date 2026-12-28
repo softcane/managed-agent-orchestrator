@@ -14,6 +14,8 @@ import (
 	kjson "sigs.k8s.io/json"
 )
 
+var errAssignmentComplete = errors.New("this one-shot assignment has already submitted its terminal result")
+
 func (e *Engine) callsFor(ctx context.Context, r *Record, selected string) error {
 	if r.StopRequested || r.AdmissionHeld {
 		return nil
@@ -169,7 +171,7 @@ func (e *Engine) effect(ctx context.Context, r *Record, m Member, id string, cal
 		}
 	}
 	if m.Workflow.CloseAfterResult && m.ResultID != "" && call.Name != "workflow_status" && call.Name != "workflow_read_message" {
-		return "", nil, errors.New("this one-shot assignment has already submitted its terminal result")
+		return "", nil, errAssignmentComplete
 	}
 	if e.Tools == nil {
 		return "", nil, errors.New("durable tool permissions are unavailable")

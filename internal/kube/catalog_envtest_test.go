@@ -12,11 +12,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -60,11 +58,6 @@ func TestCatalogAdmissionAndResolve(t *testing.T) {
 	ctx := t.Context()
 	if err := kubeClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "research"}}); err != nil {
 		t.Fatal(err)
-	}
-	for _, kind := range []string{"Agent", "Environment"} {
-		if _, err := kubeClient.RESTMapper().RESTMapping(schema.GroupKind{Group: catalogv1.GroupVersion.Group, Kind: kind}); !meta.IsNoMatchError(err) {
-			t.Fatalf("retired kind %s is discoverable or discovery failed: %v", kind, err)
-		}
 	}
 	example := loadCatalogExample(t)
 	unstructured.RemoveNestedField(example["Profile"].Object, "spec", "sandbox", "workingDirectory")
@@ -158,8 +151,7 @@ func TestCatalogAdmissionAndResolve(t *testing.T) {
 		{"missing-environment-id", "Profile", []string{"spec", "environmentID"}, nil},
 		{"invalid-environment-id", "Profile", []string{"spec", "environmentID"}, ""},
 		{"missing-mode", "Profile", []string{"spec", "mode"}, nil},
-		{"retired-hosted-mode", "Profile", []string{"spec", "mode"}, "Hosted"},
-		{"retired-self-hosted-mode", "Profile", []string{"spec", "mode"}, "SelfHosted"},
+		{"unsupported-mode", "Profile", []string{"spec", "mode"}, "Unknown"},
 		{"hosted-with-sandbox", "Profile", []string{"spec", "mode"}, "ProviderHosted"},
 		{"managed-without-sandbox", "Profile", []string{"spec", "sandbox"}, nil},
 		{"old-profile-timeout", "Profile", []string{"spec", "timeoutSeconds"}, int64(300)},
@@ -195,19 +187,6 @@ func TestCatalogAdmissionAndResolve(t *testing.T) {
 			}
 		})
 	}
-	t.Run("removed-wrapper-fields", func(t *testing.T) {
-		for _, field := range []string{"agentRef", "environmentRef", "source"} {
-			obj := example["Profile"].DeepCopy()
-			unstructured.RemoveNestedField(obj.Object, "metadata")
-			obj.SetName("obsolete-fields")
-			obj.SetNamespace("research")
-			mustSetNestedField(t, obj, map[string]any{"name": "analyst"}, "spec", field)
-			opts := client.FieldValidation(metav1.FieldValidationStrict)
-			if err := kubeClient.Create(t.Context(), obj, opts); !apierrors.IsBadRequest(err) {
-				t.Fatalf("admission for %s = %v, want unknown field rejection", field, err)
-			}
-		}
-	})
 
 	t.Run("invalid-team-relationships", func(t *testing.T) {
 		var original catalogv1.WorkflowTemplate

@@ -2,6 +2,7 @@ package coordination
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,25 @@ import (
 	"github.com/softcane/managed-agent-orchestrator/internal/task"
 	"github.com/softcane/managed-agent-orchestrator/internal/workflow"
 )
+
+func TestPendingQuestionBlocksPlanningAndDelegation(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"workflow_plan", "workflow_delegate"} {
+		t.Run(name, func(t *testing.T) {
+			tools, graph, records, _ := repoEvidenceFixture(t)
+			lead := graph.Members[2]
+			records.record.Questions = []durable.Question{{ID: "question", MemberID: lead.ID, WorkItemIDs: []string{lead.ID}}}
+			call := task.ToolCall{Name: name, Arguments: `{}`}
+			if err := tools.Validate(t.Context(), graph, lead, call); !errors.Is(err, task.ErrConflict) {
+				t.Fatalf("pending question should block %s, got %v", name, err)
+			}
+			records.record.Questions[0].CommandID = "answer"
+			if err := tools.Validate(t.Context(), graph, lead, call); err != nil {
+				t.Fatalf("answered question still blocked %s: %v", name, err)
+			}
+		})
+	}
+}
 
 func TestEvidenceToolPageSizeAndCursor(t *testing.T) {
 	tools, graph, records, _ := repoEvidenceFixture(t)

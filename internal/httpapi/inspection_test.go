@@ -25,7 +25,7 @@ func TestInspectionStatusAndExplicitCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := &httpJourneyGraph{store: store, record: workflow.Record{
-		ID: "inspection", Namespace: "research", CallerIdentity: "owner", State: "closed",
+		ID: "inspection", Namespace: "research", State: "closed",
 		Workflow: task.Workflow{InspectionRetention: true},
 		Members: []workflow.Member{{ID: "worker", State: task.Closed, ResourcesRetained: true,
 			SessionID: "session-retained", SandboxName: "binding-retained"}},
@@ -34,10 +34,9 @@ func TestInspectionStatusAndExplicitCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := func(method, path, token, key, body string) *httptest.ResponseRecorder {
+	request := func(method, path, key, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+token)
 		if key != "" {
 			r.Header.Set("Idempotency-Key", key)
 		}
@@ -46,7 +45,7 @@ func TestInspectionStatusAndExplicitCleanup(t *testing.T) {
 		return w
 	}
 	const path = "/v1/namespaces/research/tasks/inspection"
-	response := request(http.MethodGet, path, "owner-token", "", "")
+	response := request(http.MethodGet, path, "", "")
 	var status durableStatus
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &status) != nil {
 		t.Fatalf("unexpected inspection status %d", response.Code)
@@ -54,8 +53,8 @@ func TestInspectionStatusAndExplicitCleanup(t *testing.T) {
 	if status.Graph.CleanupState != "retained" || !status.Graph.Members[0].ResourcesRetained || !status.InspectionRetention {
 		t.Fatal("logical closure must not claim deletion of retained resources")
 	}
-	first := request(http.MethodPost, path+"/commands", "owner-token", "cleanup", `{"kind":"cleanup"}`)
-	replay := request(http.MethodPost, path+"/commands", "owner-token", "cleanup", `{"kind":"cleanup"}`)
+	first := request(http.MethodPost, path+"/commands", "cleanup", `{"kind":"cleanup"}`)
+	replay := request(http.MethodPost, path+"/commands", "cleanup", `{"kind":"cleanup"}`)
 	if first.Code != http.StatusAccepted || replay.Code != http.StatusAccepted || first.Body.String() != replay.Body.String() {
 		t.Fatal("explicit cleanup must retain an immutable receipt after task expiry")
 	}

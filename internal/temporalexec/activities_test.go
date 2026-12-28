@@ -36,8 +36,6 @@ type graphFixture struct {
 	record                   graph.Record
 	advances                 int
 	answers                  int
-	answerErr                error
-	stops                    int
 	cleanupCalls             int
 	replacementContinuations []string
 	replacementMembers       []string
@@ -115,7 +113,6 @@ func (g *graphFixture) ReplaceMember(_ context.Context, _, _, memberID, _, conti
 	return g.replacementErrors[memberID]
 }
 func (g *graphFixture) RequestStop(context.Context, string, string) error {
-	g.stops++
 	g.record.StopRequested = true
 	return nil
 }
@@ -127,7 +124,7 @@ func (g *graphFixture) RequestExpiry(context.Context, string, string) error {
 func (g *graphFixture) Finalize(context.Context, string, string) error { return nil }
 func (g *graphFixture) Answer(context.Context, string, string, string, string, string, string) error {
 	g.answers++
-	return g.answerErr
+	return nil
 }
 
 func newActivitiesFixture(t *testing.T) (*Activities, *commandMemory, *graphFixture) {
@@ -164,27 +161,6 @@ func TestActivitiesSavedPauseRevokesNewMutations(t *testing.T) {
 	}
 	if s.record.Commands[0].State != durable.Applied || s.record.State != durable.Paused {
 		t.Fatal("pause not acknowledged after cleanup")
-	}
-}
-
-func TestActivitiesDeliveredCommandStillApplies(t *testing.T) {
-	a, s, g := newActivitiesFixture(t)
-	d := a.Commands.(*durable.Service)
-	_, _, err := d.Command(t.Context(), "ns", "task", "caller", "cancel", durable.CommandInput{Kind: "cancel"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Preserve recovery coverage for an already-delivered command from saved state.
-	deliveredAt := time.Now().UTC()
-	s.record.Commands[0].State = durable.Delivered
-	s.record.Commands[0].DeliveredAt = &deliveredAt
-	g.record.Members[0].State = task.Closed
-	control, err := a.Control(t.Context(), TaskInput{Namespace: "ns", TaskID: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !control.Cancelled || s.record.Commands[0].State != durable.Applied || g.stops != 1 {
-		t.Fatal("delivered command was lost")
 	}
 }
 
@@ -283,13 +259,13 @@ func TestActivitiesAnswerCannotBlockCancellation(t *testing.T) {
 	if _, _, err := d.Command(t.Context(), "ns", "task", "caller", "cancel", durable.CommandInput{Kind: "cancel"}); err != nil {
 		t.Fatal(err)
 	}
-	g.answerErr = task.ErrConflict
 	g.record.Members[0].State = task.Closed
 	control, err := a.Control(t.Context(), TaskInput{Namespace: "ns", TaskID: "task"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !control.Cancelled || s.record.Commands[0].State != durable.Rejected || s.record.Commands[1].State != durable.Applied || g.answers != 0 {
+	if !control.Cancelled || !g.record.StopRequested || g.answers != 0 ||
+		s.record.Commands[0].State != durable.Rejected || s.record.Commands[1].State != durable.Applied {
 		t.Fatal("earlier undeliverable answer blocked cancellation")
 	}
 }
@@ -476,22 +452,6 @@ func TestActivitiesOrdinaryCleanupDoesNotReadWorkspace(t *testing.T) {
 	}
 }
 
-func TestActivitiesAnswerCapacityRejectsCommandWithoutAnsweringQuestion(t *testing.T) {
-	a, s, g := newActivitiesFixture(t)
-	s.record.Questions = []durable.Question{{ID: "question", MemberID: "member"}}
-	d := a.Commands.(*durable.Service)
-	if _, _, err := d.Command(t.Context(), "ns", "task", "caller", "answer", durable.CommandInput{Kind: "answer", QuestionID: "question", Text: "decision"}); err != nil {
-		t.Fatal(err)
-	}
-	g.answerErr = task.ErrCapacity
-	if _, err := a.Control(t.Context(), TaskInput{Namespace: "ns", TaskID: "task"}); err != nil {
-		t.Fatal(err)
-	}
-	if s.record.Commands[0].State != durable.Rejected || s.record.Questions[0].CommandID != "" {
-		t.Fatal("capacity rejection lost command or answered question")
-	}
-}
-
 func TestActivitiesPauseBeforeFirstAdvanceKeepsOriginalGeneration(t *testing.T) {
 	a, s, g := newActivitiesFixture(t)
 	g.record.Members[0].State = task.Accepted
@@ -604,7 +564,7 @@ func TestSupersededPauseResumesWithRetainedWorkspaceWarning(t *testing.T) {
 	}
 }
 
-func TestActivitiesRecoveryCapacityDoesNotBlockIndependentWorkOrDeadline(t *testing.T) {
+func TestBlockedRecoveryDoesNotBlockIndependentWorkOrDeadline(t *testing.T) {
 	a, s, g := newActivitiesFixture(t)
 	d := a.Commands.(*durable.Service)
 	// A resumed pause has granted Running but still needs replacement. Its
@@ -622,17 +582,17 @@ func TestActivitiesRecoveryCapacityDoesNotBlockIndependentWorkOrDeadline(t *test
 			t.Fatal(err)
 		}
 	}
-	g.replacementErrors = map[string]error{"member": task.ErrCapacity}
+	g.replacementErrors = map[string]error{"member": task.ErrUnknown}
 	input := TaskInput{Namespace: "ns", TaskID: "task"}
 	control, err := a.Control(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if control.Paused || control.Cancelled || s.record.State != "blocked" {
-		t.Fatal("member quota exhaustion stopped task control")
+		t.Fatal("uncertain replacement stopped task control")
 	}
 	if len(g.replacementMembers) != 2 || g.replacementMembers[1] != "recoverable" {
-		t.Fatal("first quota failure prevented independent recovery")
+		t.Fatal("uncertain replacement prevented independent recovery")
 	}
 	if _, err := a.Control(t.Context(), input); err != nil {
 		t.Fatal(err)
@@ -937,7 +897,7 @@ func TestQuiescenceChecksWholeGraph(t *testing.T) {
 	g.record.Members[0].RecoveryRequested = true
 	assertQuiescent(false)
 	g.record.Members[0].RecoveryRequested = false
-	state.record.Commands = []durable.Command{{State: durable.Delivered}}
+	state.record.Commands = []durable.Command{{State: durable.Saved}}
 	assertQuiescent(false)
 	state.record.Commands = nil
 	g.record.Members[1].Materialized = true

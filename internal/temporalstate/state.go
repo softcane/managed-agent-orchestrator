@@ -68,7 +68,6 @@ type Response struct {
 	ClaimSecret executionClaimSecret `json:"execution_claim_secret,omitempty"`
 	Result      *graph.Result        `json:"result,omitempty"`
 	Page        []byte               `json:"page,omitempty"`
-	Digest      string               `json:"digest,omitempty"`
 	Found       bool                 `json:"found"`
 	State       *State               `json:"state,omitempty"`
 }
@@ -128,8 +127,6 @@ func clone[T any](value T) T {
 
 func (s *State) read(req Request) (Response, error) {
 	switch req.Kind {
-	case "receipt":
-		return Response{Graph: ptr(clone(s.Receipt)), Digest: s.Digest, Found: true}, nil
 	case "graph":
 		return Response{Graph: ptr(clone(s.Graph)), Found: true}, nil
 	case "durable":

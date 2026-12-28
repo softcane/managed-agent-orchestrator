@@ -67,7 +67,6 @@ type fixture struct {
 	api                   *httptest.Server
 	db                    *temporalstate.Client
 	records               *durable.Service
-	service               *workflow.Service
 	engine                *workflow.Engine
 	temporal              client.Client
 	workers               *temporalexec.Workers
@@ -226,7 +225,6 @@ func (f *fixture) restart() {
 	must(f.t, err)
 	service.DisableSandbox = f.disableSandbox
 	service.ExternalWorker = f.externalWorker
-	f.service = service
 	f.records, err = durable.NewService(f.db.Durable())
 	must(f.t, err)
 	var compute task.Compute

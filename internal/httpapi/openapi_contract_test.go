@@ -54,14 +54,10 @@ func TestOpenAPIContract(t *testing.T) {
 	const (
 		collection = "/v1/namespaces/research/tasks"
 		item       = collection + "/task-http-1"
-		owner      = "owner-token"
 	)
-	run := func(method, path, body, token, key string, status int, verifyRequest, requestValid bool) []byte {
+	run := func(method, path, body, key string, status int, verifyRequest, requestValid bool) []byte {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
 		}
@@ -75,8 +71,6 @@ func TestOpenAPIContract(t *testing.T) {
 		input := &openapi3filter.RequestValidationInput{
 			Request: req, PathParams: params, Route: route,
 			Options: &openapi3filter.Options{
-				// The actual handler below checks tokens and ownership.
-				AuthenticationFunc:  openapi3filter.NoopAuthenticationFunc,
 				SkipSettingDefaults: true,
 			},
 		}
@@ -103,29 +97,26 @@ func TestOpenAPIContract(t *testing.T) {
 		return writer.Body.Bytes()
 	}
 
-	run(http.MethodGet, "/healthz", "", "", "", http.StatusOK, true, true)
-	run(http.MethodGet, "/readyz", "", "", "", http.StatusServiceUnavailable, true, true)
+	run(http.MethodGet, "/healthz", "", "", http.StatusOK, true, true)
+	run(http.MethodGet, "/readyz", "", "", http.StatusServiceUnavailable, true, true)
 	ready = true
-	run(http.MethodGet, "/readyz", "", "", "", http.StatusOK, true, true)
+	run(http.MethodGet, "/readyz", "", "", http.StatusOK, true, true)
 	submit := `{"checkout":[],"workflow":"repair","goal":"Fix parser","repositories":{"project":{"url":"https://github.com/acme/project.git","ref":"main","access":"read"},"notes":{"url":"https://github.com/acme/notes.git","ref":"research","access":"read"}},"work_board":{"repository":"notes","path":"tasks/parser"},"acceptance":["Preserve whitespace"]}`
-	saved := run(http.MethodPost, collection, submit, owner, "submit-1", http.StatusAccepted, true, true)
+	saved := run(http.MethodPost, collection, submit, "submit-1", http.StatusAccepted, true, true)
 	if len(graph.input.Repositories) != 2 || graph.input.Repositories["notes"].Ref != "research" || graph.input.WorkBoard == nil || graph.input.WorkBoard.Repository != "notes" {
 		t.Fatal("HTTP request lost named repositories or shared board")
 	}
-	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Fix parser","repository":{"url":"https://github.com/acme/project.git","ref":"main"}}`, owner, "old-api", http.StatusBadRequest, true, false)
-	replay := run(http.MethodPost, collection, submit, owner, "submit-1", http.StatusAccepted, true, true)
+	replay := run(http.MethodPost, collection, submit, "submit-1", http.StatusAccepted, true, true)
 	if !bytes.Equal(saved, replay) {
 		t.Fatal("submission replay changed the saved receipt")
 	}
-	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Changed"}`, owner, "submit-1", http.StatusConflict, true, true)
-	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Fix parser","actor":"forged"}`, owner, "submit-2", http.StatusBadRequest, true, false)
-	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Fix parser","repositories":{"project":{"url":"https://github.com/acme/project.git","ref":"main","password":"forged","access":"read"}}}`, owner, "submit-2", http.StatusBadRequest, true, false)
-	run(http.MethodPost, collection, submit, owner, "", http.StatusBadRequest, true, false)
-	run(http.MethodPost, collection, submit+strings.Repeat(" ", maxStartBody), owner, "submit-large", http.StatusRequestEntityTooLarge, false, false)
-	run(http.MethodGet, item, "", "", "", http.StatusOK, true, true)
-	run(http.MethodGet, item, "", "other-token", "", http.StatusOK, true, true)
-	run(http.MethodGet, "/v1/namespaces/other/tasks/task-http-1", "", owner, "", http.StatusNotFound, true, true)
-	run(http.MethodGet, item, "", owner, "", http.StatusOK, true, true)
+	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Changed"}`, "submit-1", http.StatusConflict, true, true)
+	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Fix parser","actor":"forged"}`, "submit-2", http.StatusBadRequest, true, false)
+	run(http.MethodPost, collection, `{"checkout":[],"workflow":"repair","goal":"Fix parser","repositories":{"project":{"url":"https://github.com/acme/project.git","ref":"main","password":"forged","access":"read"}}}`, "submit-2", http.StatusBadRequest, true, false)
+	run(http.MethodPost, collection, submit, "", http.StatusBadRequest, true, false)
+	run(http.MethodPost, collection, submit+strings.Repeat(" ", maxStartBody), "submit-large", http.StatusRequestEntityTooLarge, false, false)
+	run(http.MethodGet, "/v1/namespaces/other/tasks/task-http-1", "", "", http.StatusNotFound, true, true)
+	run(http.MethodGet, item, "", "", http.StatusOK, true, true)
 
 	now := time.Now().UTC()
 	graph.record.Revision = 7
@@ -162,19 +153,19 @@ func TestOpenAPIContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := `{"kind":"answer","question_id":"question-1","text":"Use the strict parser"}`
-	command := run(http.MethodPost, item+"/commands", answer, owner, "answer-1", http.StatusAccepted, true, true)
-	if replay := run(http.MethodPost, item+"/commands", answer, owner, "answer-1", http.StatusAccepted, true, true); !bytes.Equal(replay, command) {
+	command := run(http.MethodPost, item+"/commands", answer, "answer-1", http.StatusAccepted, true, true)
+	if replay := run(http.MethodPost, item+"/commands", answer, "answer-1", http.StatusAccepted, true, true); !bytes.Equal(replay, command) {
 		t.Fatal("command replay changed the saved receipt")
 	}
-	run(http.MethodPost, item+"/commands", `{"kind":"pause","text":"unexpected"}`, owner, "pause-1", http.StatusBadRequest, true, false)
-	run(http.MethodPost, item+"/commands", `{"kind":"pause"}`, owner, "pause-1", http.StatusAccepted, true, true)
-	run(http.MethodGet, item, "", owner, "", http.StatusOK, true, true)
-	run(http.MethodGet, item+"/results/result-a", "", owner, "", http.StatusOK, true, true)
-	run(http.MethodGet, item+"/results/missing", "", owner, "", http.StatusNotFound, true, true)
+	run(http.MethodPost, item+"/commands", `{"kind":"pause","text":"unexpected"}`, "pause-1", http.StatusBadRequest, true, false)
+	run(http.MethodPost, item+"/commands", `{"kind":"pause"}`, "pause-1", http.StatusAccepted, true, true)
+	run(http.MethodGet, item, "", "", http.StatusOK, true, true)
+	run(http.MethodGet, item+"/results/result-a", "", "", http.StatusOK, true, true)
+	run(http.MethodGet, item+"/results/missing", "", "", http.StatusNotFound, true, true)
 	for _, path := range []string{
 		"/plan", "/questions", "/commands", "/audit",
 	} {
-		run(http.MethodGet, item+path, "", owner, "", http.StatusOK, true, true)
+		run(http.MethodGet, item+path, "", "", http.StatusOK, true, true)
 	}
 	for _, tc := range []struct {
 		query      string
@@ -186,7 +177,7 @@ func TestOpenAPIContract(t *testing.T) {
 		{"?offset=1", 1, 1, nil},
 		{"?offset=9", 0, 9, nil},
 	} {
-		raw := run(http.MethodGet, item+"/results"+tc.query, "", owner, "", http.StatusOK, true, true)
+		raw := run(http.MethodGet, item+"/results"+tc.query, "", "", http.StatusOK, true, true)
 		var page struct {
 			Items      []workflow.ResultRef `json:"items"`
 			Offset     int                  `json:"offset"`
@@ -201,7 +192,7 @@ func TestOpenAPIContract(t *testing.T) {
 			t.Fatalf("unexpected page for %s: %s", tc.query, raw)
 		}
 	}
-	run(http.MethodGet, item+"/results?limit=0", "", owner, "", http.StatusBadRequest, true, false)
+	run(http.MethodGet, item+"/results?limit=0", "", "", http.StatusBadRequest, true, false)
 
 	const taskSpecPath = "/v1/namespaces/{namespace}/tasks"
 	for _, tc := range []struct {

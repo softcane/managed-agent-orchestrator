@@ -14,26 +14,25 @@ func TestDeliveryViewKeepsNativeUncertaintyAfterInboxReceipt(t *testing.T) {
 	record := workflow.Record{
 		ID: "team-inbox", Members: []workflow.Member{{ID: "recipient", ExecutionID: "execution"}},
 		Deliveries: []workflow.Delivery{{ID: "message", SenderID: "sender", RecipientID: "recipient", Attempted: true, Held: true, Reason: "message_outcome_unknown", Message: task.Message{ID: "message", Text: "private message"}}},
-		Actions: []workflow.Action{{ID: "read", MemberID: "recipient", ExecutionID: "execution", ReplyConfirmed: true,
+		Actions: []workflow.Action{{ID: "read", MemberID: "recipient", ExecutionID: "execution",
 			Reply: task.ToolReply{Call: task.ToolCall{Name: "workflow_read_message", Arguments: `{"message_id":"message"}`}, Content: `{"message_id":"message","sender_id":"sender","recipient_id":"recipient","text":"private message","requires_response":false}`}}},
 	}
 	for _, confirmed := range []bool{false, true} {
 		record.Actions[0].ReplyConfirmed = confirmed
-		for _, view := range []workflowResponse{durableGraphView(record)} {
-			if len(view.Deliveries) != 1 {
-				t.Fatal("delivery missing from status")
-			}
-			d := view.Deliveries[0]
-			if d.LogicalReceived != confirmed || d.Confirmed || !d.Held || d.Reason != "message_outcome_unknown" {
-				t.Fatalf("status conflated logical receipt with native confirmation: %+v", d)
-			}
-			raw, err := json.Marshal(view)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(raw), "private message") {
-				t.Fatal("status exposed private message content")
-			}
+		view := durableGraphView(record)
+		if len(view.Deliveries) != 1 {
+			t.Fatal("delivery missing from status")
+		}
+		d := view.Deliveries[0]
+		if d.LogicalReceived != confirmed || d.Confirmed || !d.Held || d.Reason != "message_outcome_unknown" {
+			t.Fatalf("status conflated logical receipt with native confirmation: %+v", d)
+		}
+		raw, err := json.Marshal(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "private message") {
+			t.Fatal("status exposed private message content")
 		}
 	}
 	record.Deliveries[0].SupersededBy = "replacement"

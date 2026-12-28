@@ -217,14 +217,7 @@ func (s *Service) SetState(ctx context.Context, namespace, id, state string) err
 				if command.Input.Kind == "cancel" {
 					return task.ErrConflict
 				}
-				command.State = Rejected
-				command.Reason = "task_terminal"
-				command.AppliedAt = &now
-				if command.DeliveredAt == nil {
-					command.DeliveredAt = &now
-				}
-				t.AppliedSequence = command.Sequence
-				t.Audit = append(t.Audit, Audit{ID: command.Receipt.ID + "/rejected", Actor: command.Receipt.Actor, Kind: command.Input.Kind + "/rejected", At: now})
+				rejectCommand(t, command, now, "task_terminal")
 			}
 		}
 		t.State = state
@@ -568,23 +561,30 @@ func rejectPendingCommands(t *Task, now time.Time, reason string) {
 		if command.State == Applied || command.State == Rejected || command.Input.Kind == "cleanup" {
 			continue
 		}
-		command.State = Rejected
-		command.Reason = reason
-		command.AppliedAt = &now
-		if command.DeliveredAt == nil {
-			command.DeliveredAt = &now
-		}
-		t.AppliedSequence = command.Sequence
-		t.Audit = append(t.Audit, Audit{ID: command.Receipt.ID + "/rejected", Actor: command.Receipt.Actor, Kind: command.Input.Kind + "/rejected", At: now})
+		rejectCommand(t, command, now, reason)
 	}
 }
 
-// RejectCommand records a permanent safe rejection in the same ordered inbox,
-// allowing subsequent cancellation or resume commands to continue.
-func (s *Service) RejectCommand(ctx context.Context, namespace, id, commandID, reason string) error {
-	if reason != "message_capacity_exceeded" && reason != "pause_superseded" {
-		return task.ErrInvalid
+func rejectCommand(t *Task, command *Command, now time.Time, reason string) {
+	command.State = Rejected
+	command.Reason = reason
+	command.AppliedAt = &now
+	if command.DeliveredAt == nil {
+		command.DeliveredAt = &now
 	}
+	t.AppliedSequence = command.Sequence
+	t.Audit = append(t.Audit, Audit{ID: command.Receipt.ID + "/rejected", Actor: command.Receipt.Actor, Kind: command.Input.Kind + "/rejected", At: now})
+}
+
+// HasLaterResumeOrCancel reports whether a newer command can supersede a pause.
+func (t Task) HasLaterResumeOrCancel(sequence int64) bool {
+	return slices.ContainsFunc(t.Commands, func(c Command) bool {
+		return c.Sequence > sequence && c.State != Rejected && (c.Input.Kind == "resume" || c.Input.Kind == "cancel")
+	})
+}
+
+// SupersedePause settles a pending pause so the later resume or cancel can proceed.
+func (s *Service) SupersedePause(ctx context.Context, namespace, id, commandID string) error {
 	return s.change(ctx, namespace, id, func(t *Task) error {
 		for i := range t.Commands {
 			c := &t.Commands[i]
@@ -597,27 +597,10 @@ func (s *Service) RejectCommand(ctx context.Context, namespace, id, commandID, r
 			if c.Sequence != t.AppliedSequence+1 {
 				return task.ErrConflict
 			}
-			switch reason {
-			case "message_capacity_exceeded":
-				if c.Input.Kind != "answer" {
-					return task.ErrInvalid
-				}
-			case "pause_superseded":
-				if c.Input.Kind != "pause" || !slices.ContainsFunc(t.Commands[i+1:], func(newer Command) bool {
-					return newer.State != Rejected && (newer.Input.Kind == "resume" || newer.Input.Kind == "cancel")
-				}) {
-					return task.ErrConflict
-				}
+			if c.Input.Kind != "pause" || !t.HasLaterResumeOrCancel(c.Sequence) {
+				return task.ErrConflict
 			}
-			now := time.Now().UTC()
-			c.State = Rejected
-			c.Reason = reason
-			c.AppliedAt = &now
-			if c.DeliveredAt == nil {
-				c.DeliveredAt = &now
-			}
-			t.AppliedSequence = c.Sequence
-			t.Audit = append(t.Audit, Audit{ID: c.Receipt.ID + "/rejected", Actor: c.Receipt.Actor, Kind: c.Input.Kind + "/rejected", At: now})
+			rejectCommand(t, c, time.Now().UTC(), "pause_superseded")
 			return nil
 		}
 		return task.ErrNotFound

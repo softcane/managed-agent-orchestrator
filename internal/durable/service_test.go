@@ -349,41 +349,6 @@ func TestCallerCannotUseReservedCommandKey(t *testing.T) {
 	}
 }
 
-func TestPermanentAnswerRejectionDoesNotBlockCancellation(t *testing.T) {
-	t.Parallel()
-	s, _ := fixture(t)
-	ctx := t.Context()
-	if err := s.RegisterWork(ctx, "ns", "task", "worker", "worker", "first", 1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Ask(ctx, "ns", "task", "worker", 1, Question{ID: "question", Text: "Which scope?"}); err != nil {
-		t.Fatal(err)
-	}
-	answer, _, err := s.Command(ctx, "ns", "task", "alice", "answer", CommandInput{Kind: "answer", QuestionID: "question", Text: "Narrow"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel, _, err := s.Command(ctx, "ns", "task", "alice", "cancel", CommandInput{Kind: "cancel"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := s.RejectCommand(ctx, "ns", "task", answer.ID, "message_capacity_exceeded"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.SetState(ctx, "ns", "task", Cancelled); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ApplyCommand(ctx, "ns", "task", cancel.ID); err != nil {
-		t.Fatal(err)
-	}
-	record, err := s.Get(ctx, "ns", "task")
-	if err != nil || record.Questions[0].CommandID != "" || record.Commands[0].Reason != "message_capacity_exceeded" || record.Commands[1].State != Applied {
-		t.Fatalf("rejection blocked cleanup or invented answer: %+v %v", record, err)
-	}
-}
-
 func TestRestorationIdentityIsImmutableAndAttemptScoped(t *testing.T) {
 	t.Parallel()
 	s, _ := fixture(t)

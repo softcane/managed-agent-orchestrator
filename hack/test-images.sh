@@ -14,8 +14,6 @@ trap 'if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null || tru
 verify_worker() {
   local image="$1" connector="$2" version="$3" output uid attempt
   shift 3
-  # The CLI help must show the literal environment-variable name.
-  # shellcheck disable=SC2016
   case "$connector" in
     codex) bash hack/test-image-licenses.sh "$image" openai ;;
     ant) bash hack/test-image-licenses.sh "$image" anthropic ;;
