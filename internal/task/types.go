@@ -26,14 +26,13 @@ var (
 // State is the persisted execution phase.
 type State string
 
-// Execution states distinguish saved results, cleanup, and recovery holds.
+// Execution states track provider sessions, compute, cleanup, and recovery holds.
 const (
 	Accepted  State = "accepted"
 	Creating  State = "creating"
 	Claiming  State = "claiming"
 	Launching State = "launching"
 	Running   State = "running"
-	Completed State = "completed"
 	Stopping  State = "stopping"
 	Closed    State = "closed"
 	Held      State = "held"
@@ -196,17 +195,6 @@ func observedNativeID(id string) bool {
 	return true
 }
 
-// Result preserves a named output and its provider provenance.
-type Result struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	Content   string `json:"content"`
-	SHA256    string `json:"sha256"`
-	EventID   string `json:"event_id"`
-	ToolUseID string `json:"tool_use_id"`
-}
-
 // Record is durable task state; its Claim secret is never public JSON.
 type Record struct {
 	Worker WorkerReceipt `json:"worker"`
@@ -241,8 +229,6 @@ type Record struct {
 	CleanupVerified      bool      `json:"cleanup_verified,omitempty"`
 	ComputeAttempted     bool      `json:"compute_attempted"`
 	RuntimeConnected     bool      `json:"runtime_connected"`
-	ReplyAttempted       bool      `json:"reply_attempted"`
-	ReplyConfirmed       bool      `json:"reply_confirmed"`
 	SessionID            string    `json:"session_id,omitempty"`
 	RuntimeEnvironmentID string    `json:"runtime_environment_id,omitempty"`
 	RuntimeRemoteURL     string    `json:"runtime_remote_url,omitempty"`
@@ -252,7 +238,6 @@ type Record struct {
 	WorkSecretName       string    `json:"work_secret_name,omitempty"`
 	NetworkPolicyUID     string    `json:"network_policy_uid,omitempty"`
 	WorkSecretUID        string    `json:"work_secret_uid,omitempty"`
-	Result               *Result   `json:"result,omitempty"`
 	Reason               string    `json:"reason,omitempty"`
 
 	WorkspacePod    *PodIdentity                 `json:"workspace_pod,omitempty"`

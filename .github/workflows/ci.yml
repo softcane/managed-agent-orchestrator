@@ -23,10 +23,64 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
-    name: Go and Temporal checks
+  quality:
+    name: Go, generated files and workflow checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Install linters
+        run: hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools" checks
+      - run: actionlint
+      - run: shellcheck hack/install-ci-tools.sh hack/ci/*.sh hack/test-integration.sh hack/test-operational.sh
+      - run: golangci-lint fmt --diff ./...
+      - run: make generate
+      - run: git diff --exit-code
+      - run: make vet test lint
+      - name: Check reachable vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  temporal:
+    name: Temporal ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [recovery, tasks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: Install Temporal CLI
+        run: hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools" temporal
+      - if: matrix.suite == 'recovery'
+        run: make test-formal
+      - name: Run the disposable Temporal journey
+        id: journey
+        env:
+          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
+        run: hack/test-integration.sh ${{ matrix.suite }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && matrix.suite == 'recovery' && steps.journey.outcome != 'skipped'
+        with:
+          name: mao-temporal-evidence
+          path: ${{ runner.temp }}/mao-temporal-evidence/trace-*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  kind:
+    name: Kubernetes lifecycle and Helm installation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -36,54 +90,29 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
-      - name: Format, vet, race tests and lint
-        run: |
-          make install-lint
-          bin/golangci-lint fmt --diff ./...
-          make vet test lint GOLANGCI_LINT="$PWD/bin/golangci-lint"
-      - name: Check reachable vulnerabilities
-        run: |
-          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-      - name: Install pinned verification tools
-        run: |
-          hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools"
-          echo "$RUNNER_TEMP/mao-tools" >> "$GITHUB_PATH"
-      - name: Check generated API files and workflow syntax
-        run: |
-          make generate
-          git diff --exit-code
-          actionlint
-      - name: Check formal models against Go
-        run: make test-formal
-      - name: Run the disposable Temporal journey
-        env:
-          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
-        run: make test-integration
-      - name: Validate chart and release packaging
-        run: |
-          make test-chart
-          version="0.0.0-ci.${GITHUB_SHA:0:12}"
-          hack/package-release.sh "$version" "$RUNNER_TEMP/release-files"
-          python3 hack/check-release.py "$RUNNER_TEMP/release-files"
-          echo "MAO_CHART_PACKAGE=$RUNNER_TEMP/release-files/managed-agent-orchestrator-$version.tgz" >> "$GITHUB_ENV"
+      - name: Install Kind and packaging tools
+        run: hack/install-ci-tools.sh "$RUNNER_TEMP/mao-tools" kind
+      - run: make test-chart
+      - name: Verify installation bundle and select packaged chart
+        run: hack/ci/package.sh
       - name: Run deployed lifecycle and PVC failure tests
         id: operational
         env:
           MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
         run: make test-operational
-      - name: Replay observed recovery traces against TLA+
-        env:
-          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
-          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
-        run: make replay-traces
-      - name: Retain recovery traces
+      - name: Retain simulated operational evidence
         if: always() && steps.operational.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: recovery-traces
-          path: |
-            ${{ runner.temp }}/mao-temporal-evidence/trace-*.json
-            ${{ runner.temp }}/mao-operational-evidence/trace-*.json
+          name: operational-pvc-evidence
+          path: ${{ runner.temp }}/mao-operational-evidence
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.operational.outcome != 'skipped'
+        with:
+          name: mao-operational-evidence
+          path: ${{ runner.temp }}/mao-operational-evidence/trace-*.json
+          if-no-files-found: error
           retention-days: 7
       - name: Verify a fresh install and upgrade rejection in Kind
         id: chart
@@ -97,21 +126,50 @@ jobs:
           name: chart-install-evidence
           path: ${{ runner.temp }}/mao-chart-evidence
           retention-days: 7
-      - name: Retain simulated operational evidence
-        if: always() && steps.operational.outcome != 'skipped'
+
+  # Required by branch protection. Never let a failed prerequisite become a skipped check.
+  checks:
+    name: Go and Temporal checks
+    needs: [quality, temporal, kind]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fail if any verification job failed or was skipped
+        if: needs.quality.result != 'success' || needs.temporal.result != 'success' || needs.kind.result != 'success'
+        run: /usr/bin/false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false # Replay uses only the standard library.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: mao-*-evidence
+          path: ${{ runner.temp }}
+      - name: Replay observed recovery traces against TLA+
+        id: replay
+        env:
+          TEMPORAL_EVIDENCE_DIR: ${{ runner.temp }}/mao-temporal-evidence
+          MAO_OPERATIONAL_EVIDENCE: ${{ runner.temp }}/mao-operational-evidence
+        run: make replay-traces
+      - name: Retain recovery traces
+        if: always() && steps.replay.outcome != 'skipped'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: operational-pvc-evidence
-          path: ${{ runner.temp }}/mao-operational-evidence
+          name: recovery-traces
+          path: |
+            ${{ runner.temp }}/mao-temporal-evidence/trace-*.json
+            ${{ runner.temp }}/mao-operational-evidence/trace-*.json
+          if-no-files-found: error
           retention-days: 7
 
   build:
     name: Build and verify linux/${{ matrix.arch }}
-    needs: checks
     runs-on: ${{ matrix.runner }}
     if: ${{ !inputs.skip_image_build }}
-    permissions:
-      contents: read
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -135,12 +193,5 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
-      - name: Build and verify workspace images
-        run: |
-          hack/build-images.sh
-          hack/test-images.sh
-      - name: Build and verify the service image
-        run: |
-          docker build --platform "linux/$TARGETARCH" --build-arg "BUILD_VERSION=$GITHUB_SHA" -t "$SERVICE_IMAGE" .
-          test "$(docker run --rm --network none "$SERVICE_IMAGE" --version)" = "$GITHUB_SHA"
-          hack/test-image-licenses.sh "$SERVICE_IMAGE" service
+      - name: Build and verify worker and service images
+        run: hack/ci/images.sh

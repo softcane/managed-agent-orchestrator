@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -29,15 +28,6 @@ func TestHistoryPaginationBeyondFormerCeiling(t *testing.T) {
 	events, err := client.listEvents(t.Context(), testCreate(), testSession, "agent.custom_tool_use")
 	if err != nil || len(events) != 102 {
 		t.Fatalf("complete history: count=%d error=%v", len(events), err)
-	}
-}
-
-func TestWorkflowToolsExcludeExternalActions(t *testing.T) {
-	t.Parallel()
-	for _, tool := range workflowTools() {
-		if strings.HasPrefix(tool.Name, "workflow_action") {
-			t.Fatalf("unsupported external-job tool advertised: %s", tool.Name)
-		}
 	}
 }
 

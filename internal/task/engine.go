@@ -99,7 +99,7 @@ func (e *Engine) AdvanceTemporal(ctx context.Context, namespace, id string) (err
 		return e.claim(ctx, &record)
 	case Launching:
 		return e.launch(ctx, &record)
-	case Running, Completed:
+	case Running:
 		return e.observe(ctx, &record)
 	case Held:
 		if record.Reason == "sandbox_tool_recovery_outcome_unknown" {

@@ -68,7 +68,7 @@ func assignmentStatus(m Member) assignmentObservation {
 	state := "unknown"
 	switch m.State {
 	case task.Accepted, task.Creating, task.Claiming, task.Launching, task.Running,
-		task.Completed, task.Stopping, task.Closed, task.Held:
+		task.Stopping, task.Closed, task.Held:
 		state = string(m.State)
 	}
 	observation := assignmentObservation{

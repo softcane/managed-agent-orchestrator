@@ -36,10 +36,10 @@ func TestAdmissionSnapshotAndQueriesDoNotShareMutableState(t *testing.T) {
 	input.FrozenBindings["solver"] = task.Binding{AgentID: "replacement"}
 	require.Equal(t, "text", s.Receipt.Workflow.OutputKinds["answer"])
 	require.Equal(t, "agent-original", s.Graph.FrozenBindings["solver"].AgentID)
-	response, err := s.read(Request{Kind: "receipt"})
+	response, err := s.read(Request{Kind: "graph"})
 	require.NoError(t, err)
 	response.Graph.Workflow.OutputKinds["answer"] = "patch"
-	require.Equal(t, "text", s.Receipt.Workflow.OutputKinds["answer"])
+	require.Equal(t, "text", s.Graph.Workflow.OutputKinds["answer"])
 }
 
 func TestStaleActivityCannotSaveOrReleaseReplacementLock(t *testing.T) {

@@ -35,41 +35,6 @@ func temporalRecord() Record {
 	return Record{ID: "team", Namespace: "research", ExecutionBackend: "temporal", State: "running", WorkRevision: 1, Deadline: time.Now().Add(time.Hour), Workflow: task.Workflow{Timeout: time.Hour}, Members: []Member{{ID: "lead", ExecutionID: executionID("lead", 1), Attempt: 1, Role: "coordinator", State: task.Accepted, Workflow: task.Workflow{Binding: task.Binding{Mode: task.OrchestratorManaged}}}}}
 }
 
-func TestHoldRecoveryIsFencedMetadataAndPreservesEvidence(t *testing.T) {
-	t.Parallel()
-	r := temporalRecord()
-	r.Members[0].State = task.Closed
-	r.Members[0].SessionID = "original-session"
-	r.Members[0].ResultID = "original-result"
-	r.Results = []ResultRef{{ID: "original-result", MemberID: r.Members[0].ID}}
-	store := &fixtureWorkflowStore{saved: r}
-	engine := Engine{store: store, Now: time.Now}
-	m := r.Members[0]
-	if err := engine.HoldRecovery(t.Context(), r.Namespace, r.ID, m.ID, "stale"); !errors.Is(err, task.ErrConflict) {
-		t.Fatal("stale recovery annotation accepted")
-	}
-	if store.saves != 0 {
-		t.Fatal("stale recovery annotation changed graph")
-	}
-	if err := engine.HoldRecovery(t.Context(), r.Namespace, r.ID, m.ID, m.ExecutionID); err != nil {
-		t.Fatal(err)
-	}
-	saved := store.saved.Members[0]
-	if saved.Reason != "replacement_capacity_exhausted" || saved.State != task.Closed || saved.ExecutionID != m.ExecutionID || saved.Attempt != m.Attempt || saved.SessionID != m.SessionID || saved.ResultID != m.ResultID || len(store.saved.Results) != 1 {
-		t.Fatal("recovery hold changed identities or published fabricated evidence")
-	}
-	if err := engine.HoldRecovery(t.Context(), r.Namespace, r.ID, m.ID, m.ExecutionID); err != nil {
-		t.Fatal(err)
-	}
-	if store.saves != 1 {
-		t.Fatal("idempotent recovery annotation rewrote graph")
-	}
-	store.saved.Members[0].State = task.Running
-	if err := engine.HoldRecovery(t.Context(), r.Namespace, r.ID, m.ID, m.ExecutionID); !errors.Is(err, task.ErrConflict) {
-		t.Fatal("live execution received closed recovery annotation")
-	}
-}
-
 func TestTemporalOwnershipAndAttemptFence(t *testing.T) {
 	t.Parallel()
 	r := temporalRecord()

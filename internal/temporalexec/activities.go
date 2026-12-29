@@ -19,8 +19,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// Graph performs distinct, ledger-guarded operations. It must never call the
-// an independent scheduling loop for a Temporal-owned task.
+// Graph performs distinct, ledger-guarded operations. Temporal owns scheduling.
 type Graph interface {
 	Snapshot(context.Context, string, string) (graph.Record, error)
 	AdvanceMember(context.Context, string, string, string, string) error
@@ -48,7 +47,7 @@ type Commands interface {
 	RevokeWork(context.Context, string, string, string, int64) error
 	AttemptAllowed(context.Context, string, string, string, int64) error
 	SystemExpire(context.Context, string, string) error
-	RejectCommand(context.Context, string, string, string, string) error
+	SupersedePause(context.Context, string, string, string) error
 }
 
 // PrepareStop verifies the durable Git set before suspending live compute.
@@ -152,9 +151,9 @@ func (a *Activities) Control(ctx context.Context, input TaskInput) (Control, err
 				return Control{}, safeError(err)
 			}
 			if !membersClosed(g) && (command.Input.Kind != "pause" || !membersQuiescent(g)) {
-				if command.Input.Kind == "pause" && hasLaterResumeOrCancel(r.Commands, command.Sequence) {
+				if command.Input.Kind == "pause" && r.HasLaterResumeOrCancel(command.Sequence) {
 					const reason = "pause_superseded"
-					if err := a.Commands.RejectCommand(ctx, input.Namespace, input.TaskID, command.Receipt.ID, reason); err != nil {
+					if err := a.Commands.SupersedePause(ctx, input.Namespace, input.TaskID, command.Receipt.ID); err != nil {
 						return Control{}, safeError(err)
 					}
 					a.logEvent(ctx, input, slog.LevelInfo, "command_rejected", append(telemetry.CommandAttrs(command.Receipt.ID, command.Input.Kind), slog.String("reason", reason))...)
@@ -191,15 +190,6 @@ func (a *Activities) Control(ctx context.Context, input TaskInput) (Control, err
 			}
 			if !answered {
 				if err := a.Graph.Answer(ctx, input.Namespace, input.TaskID, memberID, command.Input.QuestionID, command.Input.Text, command.Receipt.ID); err != nil {
-					if errors.Is(err, task.ErrCapacity) {
-						if err := a.Commands.RejectCommand(ctx, input.Namespace, input.TaskID, command.Receipt.ID, "message_capacity_exceeded"); err != nil {
-							return Control{}, safeError(err)
-						}
-						attrs := telemetry.CommandAttrs(command.Receipt.ID, command.Input.Kind)
-						a.logEvent(ctx, input, slog.LevelInfo, "command_rejected",
-							append(attrs, slog.String("reason", "message_capacity_exceeded"))...)
-						continue
-					}
 					if errors.Is(err, task.ErrConflict) || errors.Is(err, task.ErrUnavailable) {
 						break
 					}
@@ -242,15 +232,6 @@ func (a *Activities) Control(ctx context.Context, input TaskInput) (Control, err
 		}
 	}
 	return Control{Paused: r.DesiredState == durable.Paused, Cancelled: r.DesiredState == durable.Cancelled, LastCommand: r.AppliedSequence}, nil
-}
-
-func hasLaterResumeOrCancel(commands []durable.Command, sequence int64) bool {
-	for _, newer := range commands {
-		if newer.Sequence > sequence && newer.State != durable.Rejected && (newer.Input.Kind == "resume" || newer.Input.Kind == "cancel") {
-			return true
-		}
-	}
-	return false
 }
 
 // controlInspectionCleanup starts from the durable command fence, before any
@@ -676,18 +657,6 @@ func (a *Activities) resume(ctx context.Context, input TaskInput, d durable.Task
 				blocked = true
 				continue
 			}
-			if errors.Is(err, task.ErrCapacity) {
-				blocked = true
-				if holder, ok := a.Graph.(recoveryHolder); ok {
-					// A read-projection failure must not prevent independent
-					// members or the task deadline from progressing. Retry the
-					// same fenced annotation on the next observation.
-					if err := holder.HoldRecovery(ctx, input.Namespace, input.TaskID, m.ID, m.ExecutionID); err != nil && ctx.Err() != nil {
-						return ctx.Err()
-					}
-				}
-				continue
-			}
 			return err
 		}
 		a.logEvent(ctx, input, slog.LevelInfo, "assignment_replaced",
@@ -703,10 +672,6 @@ func memberNeedsResume(d durable.Task, m graph.Member, blocked bool) bool {
 	return m.StopRequested && (m.RecoveryRequested || m.WaitingForAnswer && !blocked ||
 		(d.DesiredState == durable.Running && !blocked && (m.Reason == task.PauseWorkspaceRetainedReason || m.Reason == task.PauseWorkspaceClosedReason)) ||
 		(d.State == durable.Paused || d.State == "blocked") && !blocked && (m.Role == "coordinator" || m.ResultID == ""))
-}
-
-type recoveryHolder interface {
-	HoldRecovery(context.Context, string, string, string, string) error
 }
 
 func completionReady(r graph.Record) bool {

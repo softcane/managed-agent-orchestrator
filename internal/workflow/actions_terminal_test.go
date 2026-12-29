@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -264,10 +265,10 @@ func TestOneShotReplacementCanReadInboxWithoutReopeningEffects(t *testing.T) {
 	if !DeliveryReceived(store.saved, notification) || runtime.replies != 2 {
 		t.Fatal("acknowledged one-shot inbox read did not settle its notification")
 	}
-	for _, name := range []string{"workflow_result", "workflow_delegate", "workflow_message", "workflow_action"} {
+	for _, name := range []string{"workflow_result", "workflow_delegate", "workflow_message"} {
 		content, result, err := engine.effect(t.Context(), &store.saved, current, "rejected-effect", task.ToolCall{Name: name, Arguments: `{}`})
-		if err == nil || result != nil || content != "" {
-			t.Fatalf("one-shot assignment reopened effect %s", name)
+		if !errors.Is(err, errAssignmentComplete) || result != nil || content != "" {
+			t.Fatalf("expected completed assignment to block %s, got %v", name, err)
 		}
 	}
 	if resultReplied(store.saved, current.ID) {

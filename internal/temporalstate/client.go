@@ -346,7 +346,7 @@ func (s *Client) Save(ctx context.Context, r task.Record, rev int64) (task.Recor
 		if old.Revision != rev || old.State == task.Closed || old.StopRequested {
 			return task.Record{}, task.ErrConflict
 		}
-		needsSecret := r.State == task.Launching || r.State == task.Running || r.State == task.Completed ||
+		needsSecret := r.State == task.Launching || r.State == task.Running ||
 			r.State == task.Claiming && task.HasClaimSecretEvidence(r)
 		if secret == "" && needsSecret {
 			return task.Record{}, task.ErrUnknown

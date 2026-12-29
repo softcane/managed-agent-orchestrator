@@ -176,7 +176,7 @@ func preservesEvidence(previous, next task.Record) bool {
 			return false
 		}
 	}
-	return previous.Result == nil || (next.Result != nil && *previous.Result == *next.Result)
+	return true
 }
 
 func preservesCreateFailure(previous, next task.Record) bool {

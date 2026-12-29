@@ -37,7 +37,9 @@ type DurableConfig struct {
 	Logger    *slog.Logger
 	Ready     func(context.Context) bool
 }
-type durableCaller struct{ namespace, actor string }
+
+const externalActor = "external"
+
 type durableHandler struct {
 	graph     TemporalTeamService
 	records   DurableService
@@ -61,7 +63,8 @@ func NewDurable(graph TemporalTeamService, records DurableService, cfg DurableCo
 	}
 	return secureHeaders(mux), nil
 }
-func (h *durableHandler) scoped(next func(http.ResponseWriter, *http.Request, durableCaller)) http.HandlerFunc {
+
+func (h *durableHandler) scoped(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.logger != nil {
 			response := &requestResponse{ResponseWriter: w}
@@ -74,11 +77,11 @@ func (h *durableHandler) scoped(next func(http.ResponseWriter, *http.Request, du
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
-		next(w, r.WithContext(ctx), durableCaller{namespace: h.namespace, actor: "external"})
+		next(w, r.WithContext(ctx))
 	}
 }
 
-func (h *durableHandler) start(w http.ResponseWriter, r *http.Request, c durableCaller) {
+func (h *durableHandler) start(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Checkout     []string                        `json:"checkout"`
 		Workflow     string                          `json:"workflow"`
@@ -95,7 +98,7 @@ func (h *durableHandler) start(w http.ResponseWriter, r *http.Request, c durable
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	graph, created, err := h.graph.StartTemporal(r.Context(), c.namespace, key, c.actor, task.Input{Checkout: input.Checkout, Workflow: input.Workflow, Text: input.Goal, Repositories: input.Repositories, WorkBoard: input.WorkBoard, Acceptance: input.Acceptance})
+	graph, created, err := h.graph.StartTemporal(r.Context(), h.namespace, key, externalActor, task.Input{Checkout: input.Checkout, Workflow: input.Workflow, Text: input.Goal, Repositories: input.Repositories, WorkBoard: input.WorkBoard, Acceptance: input.Acceptance})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -106,13 +109,13 @@ func (h *durableHandler) start(w http.ResponseWriter, r *http.Request, c durable
 	// Submission always returns the immutable acceptance receipt. Status carries
 	// current delivery/application state, so replay never changes this response.
 	writeJSON(w, http.StatusAccepted, durable.Receipt{
-		ID: graph.ID, TaskID: graph.ID, Namespace: graph.Namespace, RequestID: key, Kind: "submit", Actor: c.actor, State: durable.Saved, CreatedAt: graph.CreatedAt,
+		ID: graph.ID, TaskID: graph.ID, Namespace: graph.Namespace, RequestID: key, Kind: "submit", Actor: externalActor, State: durable.Saved, CreatedAt: graph.CreatedAt,
 	})
 }
 
-// ownedGraph reads task state within the configured namespace.
-func (h *durableHandler) ownedGraph(w http.ResponseWriter, r *http.Request, c durableCaller) (workflow.Record, bool) {
-	graph, err := h.graph.Get(r.Context(), c.namespace, r.PathValue("id"))
+// readGraph reads task state within the configured namespace.
+func (h *durableHandler) readGraph(w http.ResponseWriter, r *http.Request) (workflow.Record, bool) {
+	graph, err := h.graph.Get(r.Context(), h.namespace, r.PathValue("id"))
 	if err != nil {
 		writeServiceError(w, err)
 		return workflow.Record{}, false
@@ -123,12 +126,12 @@ func (h *durableHandler) ownedGraph(w http.ResponseWriter, r *http.Request, c du
 	return graph, true
 }
 
-func (h *durableHandler) get(w http.ResponseWriter, r *http.Request, c durableCaller) {
-	graph, ok := h.ownedGraph(w, r, c)
+func (h *durableHandler) get(w http.ResponseWriter, r *http.Request) {
+	graph, ok := h.readGraph(w, r)
 	if !ok {
 		return
 	}
-	record, err := h.records.Get(r.Context(), c.namespace, graph.ID)
+	record, err := h.records.Get(r.Context(), h.namespace, graph.ID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -139,8 +142,8 @@ func (h *durableHandler) get(w http.ResponseWriter, r *http.Request, c durableCa
 	})
 }
 
-func (h *durableHandler) command(w http.ResponseWriter, r *http.Request, c durableCaller) {
-	if _, ok := h.ownedGraph(w, r, c); !ok {
+func (h *durableHandler) command(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.readGraph(w, r); !ok {
 		return
 	}
 	var input durable.CommandInput
@@ -148,7 +151,7 @@ func (h *durableHandler) command(w http.ResponseWriter, r *http.Request, c durab
 	if !ok {
 		return
 	}
-	receipt, created, err := h.records.Command(r.Context(), c.namespace, r.PathValue("id"), c.actor, key, input)
+	receipt, created, err := h.records.Command(r.Context(), h.namespace, r.PathValue("id"), externalActor, key, input)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -160,16 +163,16 @@ func (h *durableHandler) command(w http.ResponseWriter, r *http.Request, c durab
 	writeJSON(w, http.StatusAccepted, receipt)
 }
 
-func (h *durableHandler) result(w http.ResponseWriter, r *http.Request, c durableCaller) {
-	if _, ok := h.ownedGraph(w, r, c); !ok {
+func (h *durableHandler) result(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.readGraph(w, r); !ok {
 		return
 	}
 	// Require a durable task record before exposing graph evidence through this API.
-	if _, err := h.records.Get(r.Context(), c.namespace, r.PathValue("id")); err != nil {
+	if _, err := h.records.Get(r.Context(), h.namespace, r.PathValue("id")); err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	result, err := h.graph.GetResult(r.Context(), c.namespace, r.PathValue("id"), r.PathValue("result_id"))
+	result, err := h.graph.GetResult(r.Context(), h.namespace, r.PathValue("id"), r.PathValue("result_id"))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -180,13 +183,13 @@ func (h *durableHandler) result(w http.ResponseWriter, r *http.Request, c durabl
 	})
 }
 
-func (h *durableHandler) collection(name string) func(http.ResponseWriter, *http.Request, durableCaller) {
-	return func(w http.ResponseWriter, r *http.Request, c durableCaller) {
-		graph, ok := h.ownedGraph(w, r, c)
+func (h *durableHandler) collection(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		graph, ok := h.readGraph(w, r)
 		if !ok {
 			return
 		}
-		record, err := h.records.Get(r.Context(), c.namespace, r.PathValue("id"))
+		record, err := h.records.Get(r.Context(), h.namespace, r.PathValue("id"))
 		if err != nil {
 			writeServiceError(w, err)
 			return
@@ -202,7 +205,6 @@ func (h *durableHandler) collection(name string) func(http.ResponseWriter, *http
 			writeDurablePage(w, r, record.Audit)
 		case "results":
 			writeDurablePage(w, r, graph.Results)
-
 		}
 	}
 }

@@ -49,11 +49,24 @@ for ((attempt=0; attempt<60; attempt++)); do
 done
 [[ "$ready" == true ]] || { printf '%s\n' 'Temporal startup timed out.' >&2; exit 1; }
 printf '%s\n' 'Real disposable Temporal development server and local Git remotes. Providers and compute are simulated.' > "$evidence/scope.txt"
-if [[ "$#" != 0 ]]; then
-  "$@" 2>&1 | tee "$evidence/test.log"
-  exit 0
-fi
-go test -count=1 -race -tags=integration ./internal/temporalexec ./internal/temporalstate ./test/durablejourney -v 2>&1 | tee "$evidence/test.log"
+# Pair -run with its exact complement so new tests join the task suite by default.
+# The crash tests own subprocesses and provide the traces used by replay-traces.
+recovery='^Test(CombinedRecovery|DisasterRecovery|RejectedSessionCancellationAfterRestart|CancelWaitsForHiddenSessionToBecomeVisible)$'
+suite=${1:-all}
+tests=(go test -count=1 -race -tags=integration -timeout=20m -v)
+case "$suite" in
+  recovery) tests+=(-run "$recovery" ./test/durablejourney) ;;
+  tasks|all)
+    if [[ "$suite" == tasks ]]; then tests+=(-skip "$recovery"); fi
+    tests+=(./internal/temporalexec ./internal/temporalstate ./test/durablejourney)
+    ;;
+  *)
+    "$@" 2>&1 | tee "$evidence/test.log"
+    exit 0
+    ;;
+esac
+"${tests[@]}" 2>&1 | tee "$evidence/test.log"
+if [[ "$suite" == recovery ]]; then exit 0; fi
 
 # A fresh process must serve saved evidence even after the development server exits.
 kill "$server_pid"

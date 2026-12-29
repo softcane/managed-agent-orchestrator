@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -123,14 +121,12 @@ func TestHTTPAPIJourney(t *testing.T) {
 	server, records, store := newHTTPJourneyFixture(t)
 	const tasksPath = "/v1/namespaces/research/tasks"
 	const taskPath = tasksPath + "/task-http-1"
-	evidence := make(map[string]json.RawMessage)
 	invoke := func(label, method, path, requestID, body string, status int) []byte {
 		t.Helper()
 		request, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Authorization", "Bearer fixture-token")
 		if method == http.MethodPost {
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Idempotency-Key", requestID)
@@ -147,7 +143,6 @@ func TestHTTPAPIJourney(t *testing.T) {
 		if response.StatusCode != status || !json.Valid(raw) {
 			t.Fatalf("%s: unexpected HTTP %d response: %s", label, response.StatusCode, raw)
 		}
-		evidence[label] = bytes.Clone(raw)
 		return raw
 	}
 	first := invoke("submit", http.MethodPost, tasksPath, "submit-1", `{"checkout":[],"workflow":"repair","goal":"Fix parser"}`, http.StatusAccepted)
@@ -192,10 +187,7 @@ func TestHTTPAPIJourney(t *testing.T) {
 		state.Commands[0].State != durable.Applied {
 		t.Fatalf("correlation/application lost %#v", state)
 	}
-	pause := invoke("pause", http.MethodPost, taskPath+"/commands", "pause-1", `{"kind":"pause"}`, http.StatusAccepted)
-	if err := json.Unmarshal(pause, &receipt); err != nil {
-		t.Fatal(err)
-	}
+	invoke("pause", http.MethodPost, taskPath+"/commands", "pause-1", `{"kind":"pause"}`, http.StatusAccepted)
 	current, err := records.Get(t.Context(), "research", "task-http-1")
 	if err != nil {
 		t.Fatal(err)
@@ -204,39 +196,19 @@ func TestHTTPAPIJourney(t *testing.T) {
 		t.Fatal("pause guard or saved state absent")
 	}
 	invoke("commands", http.MethodGet, taskPath+"/commands", "", "", http.StatusOK)
-	root := os.Getenv("ORCHESTRATOR_HTTP_EVIDENCE_DIR")
-	if root != "" {
-		if err := os.MkdirAll(root, 0700); err != nil {
-			t.Fatal(err)
-		}
-		dir, err := os.MkdirTemp(root, "http-")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for label, raw := range evidence {
-			if err := os.WriteFile(filepath.Join(dir, label+".json"), raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		summary := []byte("The journey sends direct HTTP requests to a disposable listener with an in-memory backing store and simulated admission and delivery. It verifies caller attribution, immutable receipts and durable command replay.\n")
-		if err := os.WriteFile(filepath.Join(dir, "scope.txt"), summary, 0600); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("retained HTTP evidence: %s", dir)
-	}
 }
 
 func TestDurableNamespaceAndStrictFields(t *testing.T) {
 	server, _, store := newHTTPJourneyFixture(t)
 	tests := []struct {
-		name, path, token, body string
-		want                    int
+		name, path, body string
+		want             int
 	}{
-		{"cross namespace", "/v1/namespaces/other/tasks", "fixture-token", `{"checkout":[],"workflow":"repair","goal":"fix"}`, 404},
-		{"spoof actor", "/v1/namespaces/research/tasks", "fixture-token", `{"checkout":[],"workflow":"repair","goal":"fix","actor":"admin"}`, 400},
-		{"duplicate goal", "/v1/namespaces/research/tasks", "fixture-token", `{"checkout":[],"workflow":"repair","goal":"fix","goal":"other"}`, 400},
-		{"duplicate repository", "/v1/namespaces/research/tasks", "fixture-token", `{"checkout":[],"workflow":"repair","goal":"fix","repositories":{"project":{"url":"https://github.com/acme/project.git","ref":"main"},"project":{"url":"https://github.com/acme/other.git","ref":"main"}}}`, 400},
-		{"wrong case", "/v1/namespaces/research/tasks", "fixture-token", `{"Workflow":"repair","goal":"fix"}`, 400},
+		{"cross namespace", "/v1/namespaces/other/tasks", `{"checkout":[],"workflow":"repair","goal":"fix"}`, 404},
+		{"spoof actor", "/v1/namespaces/research/tasks", `{"checkout":[],"workflow":"repair","goal":"fix","actor":"admin"}`, 400},
+		{"duplicate goal", "/v1/namespaces/research/tasks", `{"checkout":[],"workflow":"repair","goal":"fix","goal":"other"}`, 400},
+		{"duplicate repository", "/v1/namespaces/research/tasks", `{"checkout":[],"workflow":"repair","goal":"fix","repositories":{"project":{"url":"https://github.com/acme/project.git","ref":"main"},"project":{"url":"https://github.com/acme/other.git","ref":"main"}}}`, 400},
+		{"wrong case", "/v1/namespaces/research/tasks", `{"checkout":[],"Workflow":"repair","goal":"fix"}`, 400},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -244,7 +216,6 @@ func TestDurableNamespaceAndStrictFields(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header.Set("Authorization", "Bearer "+tt.token)
 			req.Header.Set("Idempotency-Key", "request")
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -269,28 +240,24 @@ func TestDurablePublicEvidenceRedactsRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph := &httpJourneyGraph{store: store, record: workflow.Record{ID: "task-1", Namespace: "research", Revision: 7, CallerIdentity: "caller",
+	graph := &httpJourneyGraph{store: store, record: workflow.Record{ID: "task-1", Namespace: "research", Revision: 7,
 		Members: []workflow.Member{{ID: "member-1", Workflow: task.Workflow{Binding: task.Binding{ProviderConfig: "sensitive-provider-config", RuntimeScope: "private-scope", CredentialRef: task.SecretReference{Name: "credential-name"}}}}},
 	}}
 	handler, err := NewDurable(graph, records, DurableConfig{Namespace: "research"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/v1/namespaces/research/tasks/task-1"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", "Bearer token")
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, req)
-		if recorder.Code != http.StatusOK {
-			t.Fatal(recorder.Code)
+	req := httptest.NewRequest(http.MethodGet, "/v1/namespaces/research/tasks/task-1", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatal(recorder.Code)
+	}
+	body := recorder.Body.String()
+	for _, secret := range []string{"sensitive-provider-config", "private-scope", "credential-name"} {
+		if strings.Contains(body, secret) {
+			t.Fatal("runtime secret exposed")
 		}
-		body := recorder.Body.String()
-		for _, secret := range []string{"sensitive-provider-config", "private-scope", "credential-name"} {
-			if strings.Contains(body, secret) {
-				t.Fatal("runtime secret exposed")
-			}
-		}
-
 	}
 }
 

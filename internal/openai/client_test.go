@@ -1,8 +1,6 @@
 package openai
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -623,12 +621,6 @@ func TestInferredProjectKeyChangeFailsBeforeProviderRead(t *testing.T) {
 	// An unexpected cleanup read would hit the fixture with no requests queued.
 	if err := rotated.Close(t.Context(), req, fixtureSession); !errors.Is(err, task.ErrInvalid) {
 		t.Fatalf("cleanup under changed inferred-project credential: %v", err)
-	}
-
-	legacy := sha256.Sum256([]byte(original.baseURL + "\x00" + cfg.Account + "\x00\x00"))
-	req.Workflow.Binding.RuntimeScope = hex.EncodeToString(legacy[:])
-	if err := original.Close(t.Context(), req, fixtureSession); !errors.Is(err, task.ErrInvalid) {
-		t.Fatalf("legacy inferred scope was accepted for automatic cleanup: %v", err)
 	}
 }
 

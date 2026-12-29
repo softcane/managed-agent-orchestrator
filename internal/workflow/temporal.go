@@ -52,26 +52,6 @@ func (e *Engine) Snapshot(ctx context.Context, namespace, id string) (Record, er
 	return r, err
 }
 
-// HoldRecovery annotates a closed attempt whose replacement exceeded admission
-// limits. It preserves its identity and evidence without publishing an agent result.
-func (e *Engine) HoldRecovery(ctx context.Context, namespace, id, memberID, expectedExecutionID string) error {
-	return e.temporalMutation(ctx, namespace, id, func(ctx context.Context, r *Record) error {
-		index, err := currentMember(*r, memberID, expectedExecutionID)
-		if err != nil {
-			return err
-		}
-		m := &r.Members[index]
-		if m.State != task.Closed {
-			return task.ErrConflict
-		}
-		if m.Reason == "replacement_capacity_exhausted" {
-			return nil
-		}
-		m.Reason = "replacement_capacity_exhausted"
-		return e.save(ctx, r)
-	})
-}
-
 func (e *Engine) temporalMutation(ctx context.Context, namespace, id string, mutate func(context.Context, *Record) error) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -664,7 +644,7 @@ func retireClosedResultReplies(r *Record, m Member) {
 
 func (e *Engine) prepareExecution(ctx context.Context, r Record, m Member, child task.Record) error {
 	if child.SandboxUID == "" || !task.UsesSandbox(child.Workflow.Binding) || child.StopRequested || child.RuntimeTerminal ||
-		(child.State != task.Running && child.State != task.Completed) {
+		child.State != task.Running {
 		return nil
 	}
 	preparer, ok := e.Tools.(ExecutionPreparer)

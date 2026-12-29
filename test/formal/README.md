@@ -18,13 +18,19 @@ after A's session and worker are gone.
 From the repository root, run `make test-formal`. You need the project's Go
 toolchain, a C compiler, Java (use JDK 21 or newer), curl and shasum. Make
 downloads [TLA+ tools 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)
-to the ignored bin directory and checks its SHA-256 on every run. For an
+to the ignored bin directory and checks its SHA-256 on every run. The file
+name includes the digest because upstream has replaced the release asset.
+If verification fails, compare the asset with the upstream release digest
+and review the new build before updating the pin. For an
 offline run with Go dependencies cached, use an existing copy of the same jar
 with `make test-formal TLA_JAR=/absolute/path/to/tla2tools.jar`.
 
-CI runs this command in the Go and Temporal job. It uses no provider
-credentials or cluster. The separate `make test-integration` journey uses a
-real disposable Temporal server and simulated providers and compute.
+CI runs the formal checks in the Temporal recovery job without provider
+credentials or a cluster. Locally, `make test-integration` runs the whole
+journey with a real disposable Temporal server and simulated providers and
+compute. To reproduce one CI job, use `hack/test-integration.sh recovery`
+for crash scenarios or `hack/test-integration.sh tasks` for the other tests
+and archive restoration.
 
 ## Run and replay the combined failures
 

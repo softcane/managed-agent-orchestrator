@@ -19,29 +19,12 @@ func TestTeamInstructionsUseApplicationResponseIDs(t *testing.T) {
 	}
 }
 
-func TestCurrentContractAdvertisesRepositoryToolsWithoutExternalJobs(t *testing.T) {
+func TestTeamInstructionsDescribePlanningAndReview(t *testing.T) {
 	t.Parallel()
-	workflow := Workflow{Policy: &Policy{}}
-	instructions := TeamInstructions(workflow)
-	for _, term := range []string{"workflow_action", "experiment", "downstream jobs"} {
-		if strings.Contains(instructions, term) {
-			t.Errorf("current instructions advertised %q", term)
-		}
-	}
+	instructions := TeamInstructions(Workflow{Role: "coordinator"})
 	for _, term := range []string{"workflow_plan", "workflow_question", "workflow_review", "exact commits"} {
 		if !strings.Contains(instructions, term) {
 			t.Errorf("current instructions omit %q", term)
-		}
-	}
-
-	for _, tool := range TeamTools() {
-		switch tool.Name {
-		case "workflow_action", "workflow_actions", "workflow_publish", "workflow_checkout":
-			t.Errorf("current tool registry includes %s", tool.Name)
-		case "workflow_release":
-			if strings.Contains(tool.Description, "concurrency slot") {
-				t.Errorf("current release tool advertises a concurrency quota")
-			}
 		}
 	}
 }

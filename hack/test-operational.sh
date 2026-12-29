@@ -209,4 +209,5 @@ kn rollout status deploy/temporal --timeout=180s >> "$evidence/services-install.
 MAO_DEPLOY_PATCH="$deploy_patch" ./hack/deploy.sh apply --enable-sandbox "$MAO_OPERATIONAL_CONTEXT" "$MAO_OPERATIONAL_NAMESPACE" v1 "$MAO_OPERATIONAL_IMAGE" standard ReadWriteOnce > "$evidence/deploy-v1.log"
 kn rollout status deploy/mao-v1 --timeout=180s >> "$evidence/deploy-v1.log"
 
-go test -count=1 -race -tags=integration ./test/operationaljourney -v 2>&1 | tee "$evidence/journey.log"
+# The journey owns a 16-minute deadline. Allow time for cleanup and diagnostics.
+go test -count=1 -race -tags=integration -timeout=20m ./test/operationaljourney -v 2>&1 | tee "$evidence/journey.log"
